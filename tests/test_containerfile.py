@@ -6,6 +6,7 @@ import os
 import re
 import subprocess
 import tempfile
+import tomllib
 import unittest
 from pathlib import Path
 
@@ -59,6 +60,14 @@ class ImageCopyTmpDirTest(unittest.TestCase):
     def test_buildah_stages_under_the_storage_volume(self) -> None:
         conf = ROOT / "rootfs/etc/containers/containers.conf.d/50-image-copy-tmp-dir.conf"
         self.assertRegex(conf.read_text(), r'(?ms)^\[engine\]$.*^image_copy_tmp_dir = "storage"$')
+
+
+class NestedProcTest(unittest.TestCase):
+    # The base image binds the seat's /proc into every nested container, so a
+    # test reading /proc/<own pid> fails under sdlc (crunchtools/ashigaru#288).
+    def test_nested_containers_mount_their_own_procfs(self) -> None:
+        conf = ROOT / "rootfs/etc/containers/containers.rootless.conf.d/20-image_build.conf"
+        self.assertEqual(tomllib.loads(conf.read_text())["containers"].get("volumes", []), [])
 
 
 class GitTemplateTest(unittest.TestCase):

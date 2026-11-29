@@ -6,6 +6,15 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- A container that `sdlc` starts on a seat gets a procfs of its own (a2043,
+  crunchtools/ashigaru#288). The base image's
+  `containers.rootless.conf.d/20-image_build.conf` bound the seat's `/proc`
+  into it, so it saw the seat's pids and a test reading `/proc/<own pid>`
+  failed collection. The seats already unmask `/proc`; the image now replaces
+  that file without the bind.
+
 ## [1.25.0] - 2026-11-29
 
 ### Changed
