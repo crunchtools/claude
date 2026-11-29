@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.25.0] - 2026-11-29
+
 ### Changed
 
 - claude-supervisor 2.0.0 -> 2.1.0: the repeat-call breaker restarts its run
