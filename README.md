@@ -206,7 +206,8 @@ refused. Most releases need nothing: the Ashigaru sweep opens the release pull
 request and tags it when it merges. To cut one yourself:
 
 1. On a branch `chore/release-X.Y.Z`, move the Containerfile's two version
-   labels to X.Y.Z and roll CHANGELOG.md's Unreleased section into `[X.Y.Z]`.
+   labels and pyproject.toml's `version` to X.Y.Z, and roll CHANGELOG.md's
+   Unreleased section into `[X.Y.Z]`.
    Touch nothing else. Push it.
 2. Run the Release workflow from main with version `X.Y.Z`. The app opens the
    pull request from `ashigaru/release-X.Y.Z`.
