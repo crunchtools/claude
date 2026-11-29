@@ -56,6 +56,12 @@ mkdir -p "$claude_dir/skills" "$claude_dir/hooks" "$workdir"
 # and fails with "no such file or directory" rather than create it.
 mkdir -p "$HOME/.local/share/containers/storage/tmp"
 
+# The lock table lives in /dev/shm, which starts empty at every seat start,
+# while the storage volume keeps the lock numbers it handed out; the next
+# podman call then reports a deadlock. Nothing runs yet, so renumber now. A
+# seat whose nested podman cannot start still starts Claude.
+podman system renumber > /dev/null 2>&1 || log "podman system renumber failed; nested podman may report a lock deadlock"
+
 # Identity is copied in, not linked: the mount is read-only and Claude Code
 # rewrites its own settings file. The mounted copy wins again at next start.
 #

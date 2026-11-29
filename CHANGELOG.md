@@ -18,6 +18,11 @@ All notable changes to this project are documented here. The format follows
   that file without the bind. The boot gate parses every containers.conf the
   image ships and fails if one binds `/proc`, so a renamed or new drop-in in
   the base image cannot bring the bind back.
+- A restarted seat's nested podman no longer reports a lock deadlock. The lock
+  table in `/dev/shm` starts empty at every seat start while the storage
+  volume keeps its old lock numbers; the entrypoint now runs
+  `podman system renumber` before Claude starts, and logs rather than stops
+  if it fails.
 
 ## [1.25.0] - 2026-11-29
 
