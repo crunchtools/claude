@@ -20,6 +20,9 @@ All notable changes to this project are documented here. The format follows
   so sdlc/check passes again (a1879). It still named `developer`, which sdlc
   refuses since the repository was renamed. The boot gate runs
   `localhost/claude:sdlc`, the tag the image build now gives it.
+- pyproject.toml carries the release version, which the Ashigaru App checks
+  before it tags a release merge. At `0` it refused, so 1.23.0 and 1.24.0
+  merged but were never tagged.
 
 ## [1.24.0] - 2026-11-27
 
