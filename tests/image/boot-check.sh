@@ -7,7 +7,7 @@ set -euxo pipefail
 
 claude --version
 claude-supervisor --version
-test "$(claude-supervisor --version)" = "claude-supervisor 2.0.0"
+test "$(claude-supervisor --version)" = "claude-supervisor 2.1.0"
 claude-agent --version
 python3 -c "import sys; assert sys.version_info[:2] >= (3, 14), sys.version"
 uv --version

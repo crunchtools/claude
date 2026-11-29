@@ -76,10 +76,10 @@ ARG CLAUDE_CODE_VERSION=2.1.304
 # 2.x) comes from its GitHub release, like ashigaru below, pinned by the
 # release's SHA256SUMS: one hash per RPM. A bump is the version, the three
 # hashes, and the version in the boot gate (tests/image/boot-check.sh).
-ARG CLAUDE_SUPERVISOR_VERSION=2.0.0
-ARG CLAUDE_SUPERVISOR_SHA256=1d720f3647b02238dee18097926ccca5b4f0430f2b099eacf8869cb39dd0ffee
-ARG CLAUDE_SUPERVISOR_MATRIX_SHA256=7c7a64910d746dd40bae0da8715ff1b27c260c32d600d1b28b9a2e0e4ced225e
-ARG CLAUDE_SUPERVISOR_TRENTINA_SHA256=6d813f4feff64ce6e29b33268c59780cd56f9110826f4c218450801417dec3f6
+ARG CLAUDE_SUPERVISOR_VERSION=2.1.0
+ARG CLAUDE_SUPERVISOR_SHA256=37da050ab39d4c1d99deacca1bb0d55ef2c0db340b23ede358fbb88cc7c60f9d
+ARG CLAUDE_SUPERVISOR_MATRIX_SHA256=7a1a4333c707da2023f10c8e858f1ab3555c122cf8f7dd5b8e0fae0cd469d084
+ARG CLAUDE_SUPERVISOR_TRENTINA_SHA256=1d4af13c983efb82c55142e8826e97839573fc2052f849b98c0ff45932ddab1c
 # The Ashigaru CLI, whose `ashigaru hook` reports this seat to the Desk. 3.x
 # is a Python package shipped as an RPM on each GitHub release, built on
 # fedora:43, fedora:45 and centos:stream10; the fc45 build is noarch against Python 3.15,
@@ -132,7 +132,7 @@ RUN dnf -y upgrade && \
     python3 -c 'import sys; assert sys.version_info[:2] >= (3, 14), sys.version' && \
     uv --version && tmux -V && podman --version
 
-# claude-supervisor 2.0.0 straight from its release, each RPM checked against
+# claude-supervisor 2.1.0 straight from its release, each RPM checked against
 # its pinned hash (the RPMs are unsigned; the hash is what was reviewed). Its
 # packages Obsolete the claude-agent ones, and /usr/bin/claude-agent is a link.
 RUN base="https://github.com/crunchtools/claude-supervisor/releases/download/v${CLAUDE_SUPERVISOR_VERSION}" && \

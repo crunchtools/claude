@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- claude-supervisor 2.0.0 -> 2.1.0: the repeat-call breaker restarts its run
+  at each prompt, so a scheduled `/loop` that runs the same command every
+  firing no longer trips it (crunchtools/claude-supervisor#63, RT#1677).
+
 ### Fixed
 
 - `[tool.sdlc.image]` names `quay.io/crunchtools/claude`, the repo's own image,
