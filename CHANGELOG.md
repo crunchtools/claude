@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.26.0] - 2026-11-29
+
 ### Fixed
 
 - A container that `sdlc` starts on a seat gets a procfs of its own (a2043,
@@ -13,7 +15,9 @@ All notable changes to this project are documented here. The format follows
   `containers.rootless.conf.d/20-image_build.conf` bound the seat's `/proc`
   into it, so it saw the seat's pids and a test reading `/proc/<own pid>`
   failed collection. The seats already unmask `/proc`; the image now replaces
-  that file without the bind.
+  that file without the bind. The boot gate parses every containers.conf the
+  image ships and fails if one binds `/proc`, so a renamed or new drop-in in
+  the base image cannot bring the bind back.
 
 ## [1.25.0] - 2026-11-29
 
