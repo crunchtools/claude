@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.27.0] - 2026-11-30
+
 ### Added
 
 - A crunchtools clone's pre-push runs Ashigaru's step around sdlc's: `ashigaru hook pre-push
