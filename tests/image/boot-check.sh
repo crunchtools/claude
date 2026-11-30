@@ -28,8 +28,8 @@ test -x /usr/local/bin/developer-skills-sync
 test -x /usr/libexec/developer/seat-state
 test ! -e /etc/claude-code/managed-settings.d/40-developer-seat.json
 ashigaru --help > /dev/null
-test "$(rpm -q --qf '%{VERSION}' ashigaru)" = 6.0.2
-test "$(python3 -c 'import ashigaru; print(ashigaru.__version__)')" = 6.0.2
+test "$(rpm -q --qf '%{VERSION}' ashigaru)" = 7.0.0
+test "$(python3 -c 'import ashigaru; print(ashigaru.__version__)')" = 7.0.0
 test -f /etc/claude-code/.claude/skills/ashigaru/SKILL.md
 grep -q '^name: ashigaru$' /etc/claude-code/.claude/skills/ashigaru/SKILL.md
 test "$ASHIGARU_URL" = https://ashigaru.crunchtools.com

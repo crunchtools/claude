@@ -15,6 +15,11 @@ All notable changes to this project are documented here. The format follows
   sdlc never calls the Desk. Without an ashigaru that has the step, including the pinned 6.0.2,
   only the repo's own hook runs; the step turns on when the pin moves to a release that ships it.
 
+### Changed
+
+- Ashigaru is pinned to 7.0.0 (was 6.0.2): its pre-push step records the push evidence a DONE
+  needs, so the step above is live, and the /ashigaru skill no longer asks for a second-seat review.
+
 ## [1.26.0] - 2026-11-29
 
 ### Fixed
