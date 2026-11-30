@@ -208,12 +208,20 @@ RUN ln -s claude-entrypoint /usr/local/bin/developer-entrypoint && \
 # hook in every clone would run any repo's own hook entries on commit. The
 # hook environments still install on first run. System config, not global:
 # ~/.gitconfig is on the HOME volume, which an image cannot reach.
+# pre-push is Ashigaru's chain (rootfs/usr/libexec/claude-seat/pre-push):
+# `ashigaru hook pre-push before`, pre-commit's own hook (renamed
+# pre-push.sdlc, so sdlc's stage runs as before), then `... after`, stopping
+# at the first failure. It needs the RPM's ashigaru and does without it.
 RUN git config --system \
         'includeIf.hasconfig:remote.*.url:https://github.com/crunchtools/**.path' \
         /usr/share/developer/crunchtools-hooks.gitconfig && \
     pre-commit init-templatedir -t pre-commit -t pre-merge-commit -t pre-push \
         /usr/share/developer/git-template && \
-    test -x /usr/share/developer/git-template/hooks/pre-push
+    mv /usr/share/developer/git-template/hooks/pre-push \
+        /usr/share/developer/git-template/hooks/pre-push.sdlc && \
+    install -m 0755 /usr/libexec/claude-seat/pre-push \
+        /usr/share/developer/git-template/hooks/pre-push && \
+    test -x /usr/share/developer/git-template/hooks/pre-push.sdlc
 
 # HOME is a volume: the Claude login, sessions, git identity and the agent's
 # clones live there and survive a restart. The nested engine's storage is a

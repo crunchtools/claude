@@ -6,6 +6,15 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- A crunchtools clone's pre-push runs Ashigaru's step around sdlc's: `ashigaru hook pre-push
+  before` (the Desk refuses a seat that no longer holds the item the push names), the repo's own
+  pre-commit pre-push (sdlc, unchanged, now `hooks/pre-push.sdlc` in the git template), then
+  `ashigaru hook pre-push after` (records the pass a DONE needs), stopping at the first failure.
+  sdlc never calls the Desk. Without an ashigaru that has the step, including the pinned 6.0.2,
+  only the repo's own hook runs; the step turns on when the pin moves to a release that ships it.
+
 ## [1.26.0] - 2026-11-29
 
 ### Fixed

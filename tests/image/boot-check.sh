@@ -34,6 +34,10 @@ test -f /etc/claude-code/.claude/skills/ashigaru/SKILL.md
 grep -q '^name: ashigaru$' /etc/claude-code/.claude/skills/ashigaru/SKILL.md
 test "$ASHIGARU_URL" = https://ashigaru.crunchtools.com
 echo '{}' | /usr/libexec/claude-seat/ashigaru-hook stop
+# A crunchtools clone's pre-push is Ashigaru's chain around pre-commit's hook.
+test -x /usr/share/developer/git-template/hooks/pre-push.sdlc
+grep -q 'pre-commit' /usr/share/developer/git-template/hooks/pre-push.sdlc
+cmp -s /usr/libexec/claude-seat/pre-push /usr/share/developer/git-template/hooks/pre-push
 python3 -m json.tool /etc/claude-code/managed-settings.d/40-claude-seat.json > /dev/null
 # No containers.conf podman reads may bind the seat's /proc into a nested
 # container (crunchtools/ashigaru#288). Every file is parsed, not one by name, so
