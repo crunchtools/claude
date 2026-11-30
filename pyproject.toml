@@ -45,6 +45,8 @@ skip = ["semgrep"]
 
 [tool.sdlc]
 repo-kinds = ["autonomous-agent"]
+# The image carries the release version in two LABELs; a release moves them with pyproject.toml.
+version-files = ["Containerfile"]
 
 [tool.sdlc.ci]
 checks = ["developer-image", "boot-gate"]
