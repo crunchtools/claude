@@ -19,6 +19,8 @@ All notable changes to this project are documented here. The format follows
 
 - Ashigaru is pinned to 7.0.0 (was 6.0.2): its pre-push step records the push evidence a DONE
   needs, so the step above is live, and the /ashigaru skill no longer asks for a second-seat review.
+- A release moves the image's two version LABELs with pyproject.toml (`version-files`): the 1.27.0
+  release PR left them at 1.26.0, and sdlc's PR-time version check refused it.
 
 ## [1.26.0] - 2026-11-29
 
