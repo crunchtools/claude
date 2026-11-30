@@ -1,0 +1,42 @@
+#!/bin/sh
+# The seat's git pre-push hook: Ashigaru's step around the repo's own.
+#
+# Installed as hooks/pre-push in the crunchtools git template, beside
+# pre-commit's generated hook, renamed pre-push.sdlc. In order, stopping at the
+# first that fails:
+#
+#   ashigaru hook pre-push before   the Desk refuses a seat that no longer holds
+#                                   the item the push names (stale seat)
+#   pre-push.sdlc                   the repo's pre-commit pre-push stage (sdlc)
+#   ashigaru hook pre-push after    records the pass for the item; reached only
+#                                   when sdlc passed
+#
+# sdlc never calls the Desk: this file is the only coupling. Without an
+# ashigaru that has the step (none installed, or one older than the pre-push
+# step, whose parser would refuse it and stop every push) only the repo's own
+# hook runs. ashigaru decides the rest itself: it
+# does nothing without ASHIGARU_URL, a key, a Claude Code session or an item,
+# and never blocks a push when the Desk cannot answer.
+#
+# Git passes the pushed refs on stdin once; each step reads its own copy.
+
+here=$(cd "$(dirname "$0")" && pwd)
+refs=$(cat)
+
+feed() {
+  [ -z "$refs" ] || printf '%s\n' "$refs"
+}
+
+step=false
+if command -v ashigaru > /dev/null 2>&1 && ashigaru hook --help 2> /dev/null | grep -q pre-push; then
+  step=true
+fi
+
+if $step; then
+  feed | ashigaru hook pre-push before "$@" || exit
+fi
+feed | "$here/pre-push.sdlc" "$@" || exit
+if $step; then
+  feed | ashigaru hook pre-push after "$@" || exit
+fi
+exit 0

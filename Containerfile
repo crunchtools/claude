@@ -63,9 +63,9 @@
 FROM quay.io/crunchtools/podman-stable:v6.2.0-immutable@sha256:39a21e7832dbf018803aae152b421fc589563678e2559d36125a9cc4aba2617a
 
 LABEL maintainer="fatherlinux <scott.mccarty@crunchtools.com>"
-LABEL version="1.25.0"
+LABEL version="1.26.0"
 # The base sets this to its own release; the image reports ours.
-LABEL org.opencontainers.image.version="1.25.0"
+LABEL org.opencontainers.image.version="1.26.0"
 LABEL description="claude - the crunchtools build of Claude Code: a toolchain and nested podman for development agents"
 
 # The same versions the production image runs. A new Claude Code or
@@ -87,8 +87,8 @@ ARG CLAUDE_SUPERVISOR_TRENTINA_SHA256=1d4af13c983efb82c55142e8826e97839573fc2052
 # sha256 of that release's fc45 RPM -- plus the two version pins in the boot
 # gate (tests/image/boot-check.sh), which check the image independently.
 # Only one RPM is installed (noarch, one dist), so one hash covers it.
-ARG ASHIGARU_VERSION=6.0.2
-ARG ASHIGARU_SHA256=ac97ef5ada61dea1976b52cd68fdcdebbc932fa607d2cfbe85d1176e19ea88c0
+ARG ASHIGARU_VERSION=7.0.0
+ARG ASHIGARU_SHA256=e84361788741ebbdf0539db2217e5333e51950bbc32d28f07b088ae45c9b7c9f
 
 USER 0
 
@@ -208,12 +208,20 @@ RUN ln -s claude-entrypoint /usr/local/bin/developer-entrypoint && \
 # hook in every clone would run any repo's own hook entries on commit. The
 # hook environments still install on first run. System config, not global:
 # ~/.gitconfig is on the HOME volume, which an image cannot reach.
+# pre-push is Ashigaru's chain (rootfs/usr/libexec/claude-seat/pre-push):
+# `ashigaru hook pre-push before`, pre-commit's own hook (renamed
+# pre-push.sdlc, so sdlc's stage runs as before), then `... after`, stopping
+# at the first failure. It needs the RPM's ashigaru and does without it.
 RUN git config --system \
         'includeIf.hasconfig:remote.*.url:https://github.com/crunchtools/**.path' \
         /usr/share/developer/crunchtools-hooks.gitconfig && \
     pre-commit init-templatedir -t pre-commit -t pre-merge-commit -t pre-push \
         /usr/share/developer/git-template && \
-    test -x /usr/share/developer/git-template/hooks/pre-push
+    mv /usr/share/developer/git-template/hooks/pre-push \
+        /usr/share/developer/git-template/hooks/pre-push.sdlc && \
+    install -m 0755 /usr/libexec/claude-seat/pre-push \
+        /usr/share/developer/git-template/hooks/pre-push && \
+    test -x /usr/share/developer/git-template/hooks/pre-push.sdlc
 
 # HOME is a volume: the Claude login, sessions, git identity and the agent's
 # clones live there and survive a restart. The nested engine's storage is a

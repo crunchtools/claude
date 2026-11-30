@@ -21,6 +21,10 @@ from pathlib import Path
 ENTRYPOINT = Path(__file__).resolve().parent.parent / "rootfs/usr/local/bin/claude-entrypoint"
 WORKER_CLAUDE = ENTRYPOINT.with_name("claude-worker")
 
+FAKE_PODMAN = """#!/bin/bash
+echo "$*" >> "$HOME/podman-calls"
+exit "${FAKE_PODMAN_EXIT:-0}"
+"""
 FAKE_CLAUDE = """#!/bin/bash
 printf '%s\\n' "$@" > "$HOME/claude-args"
 echo "status screen"
@@ -99,6 +103,9 @@ class EntrypointCase(unittest.TestCase):
         claude = bin_dir / "claude"
         claude.write_text(FAKE_CLAUDE)
         claude.chmod(0o755)
+        podman = bin_dir / "podman"
+        podman.write_text(FAKE_PODMAN)
+        podman.chmod(0o755)
         self.env = {
             "PATH": f"{bin_dir}:{os.environ['PATH']}",
             "HOME": str(self.home),
@@ -169,6 +176,17 @@ class EntrypointTest(EntrypointCase):
         result = self.run_entrypoint()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue((self.home / ".local/share/containers/storage/tmp").is_dir())
+
+    def test_podman_locks_are_renumbered_before_claude_starts(self) -> None:
+        result = self.run_entrypoint()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.home / "podman-calls").read_text(), "system renumber\n")
+
+    def test_a_failed_renumber_does_not_stop_the_seat(self) -> None:
+        result = self.run_entrypoint(env={**self.env, "FAKE_PODMAN_EXIT": "125"})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("podman system renumber failed", result.stderr)
+        self.assertTrue((self.home / "claude-args").exists())
 
     def test_remote_control_status_output_is_dropped_and_errors_are_kept(self) -> None:
         result = self.run_entrypoint()

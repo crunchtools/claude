@@ -6,6 +6,22 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- A crunchtools clone's pre-push runs Ashigaru's step around sdlc's: `ashigaru hook pre-push
+  before` (the Desk refuses a seat that no longer holds the item the push names), the repo's own
+  pre-commit pre-push (sdlc, unchanged, now `hooks/pre-push.sdlc` in the git template), then
+  `ashigaru hook pre-push after` (records the pass a DONE needs), stopping at the first failure.
+  sdlc never calls the Desk. Without an ashigaru that has the step, including the pinned 6.0.2,
+  only the repo's own hook runs; the step turns on when the pin moves to a release that ships it.
+
+### Changed
+
+- Ashigaru is pinned to 7.0.0 (was 6.0.2): its pre-push step records the push evidence a DONE
+  needs, so the step above is live, and the /ashigaru skill no longer asks for a second-seat review.
+
+## [1.26.0] - 2026-11-29
+
 ### Fixed
 
 - A container that `sdlc` starts on a seat gets a procfs of its own (a2043,
@@ -13,7 +29,14 @@ All notable changes to this project are documented here. The format follows
   `containers.rootless.conf.d/20-image_build.conf` bound the seat's `/proc`
   into it, so it saw the seat's pids and a test reading `/proc/<own pid>`
   failed collection. The seats already unmask `/proc`; the image now replaces
-  that file without the bind.
+  that file without the bind. The boot gate parses every containers.conf the
+  image ships and fails if one binds `/proc`, so a renamed or new drop-in in
+  the base image cannot bring the bind back.
+- A restarted seat's nested podman no longer reports a lock deadlock. The lock
+  table in `/dev/shm` starts empty at every seat start while the storage
+  volume keeps its old lock numbers; the entrypoint now runs
+  `podman system renumber` before Claude starts, and logs rather than stops
+  if it fails.
 
 ## [1.25.0] - 2026-11-29
 
