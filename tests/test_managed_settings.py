@@ -21,5 +21,21 @@ class PlanModeTest(unittest.TestCase):
         self.assertIn("EnterPlanMode", settings["permissions"]["deny"])
 
 
+class NextRearmTest(unittest.TestCase):
+    # `next` started only at SessionStart and exits once it hands over a
+    # brief, so a working seat had no poller and the Desk's stall nudge could
+    # not reach it (a2113). Every Stop re-arms it; flock keeps one per seat.
+    def test_stop_rearms_next_under_a_lock(self) -> None:
+        settings = json.loads(MANAGED.read_text())
+        hooks = [hook for group in settings["hooks"]["Stop"] for hook in group["hooks"]]
+        rearm = [hook for hook in hooks if hook["command"].endswith("ashigaru-hook next")]
+        self.assertEqual(len(rearm), 1)
+        self.assertTrue(rearm[0]["command"].startswith("flock -n -E 0 "))
+        self.assertIn("${JOSUI_NAME", rearm[0]["command"])
+        self.assertTrue(rearm[0]["async"])
+        self.assertTrue(rearm[0]["asyncRewake"])
+        self.assertEqual(rearm[0]["timeout"], 86400)
+
+
 if __name__ == "__main__":
     unittest.main()
