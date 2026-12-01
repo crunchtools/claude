@@ -63,9 +63,9 @@
 FROM quay.io/crunchtools/podman-stable:v6.2.0-immutable@sha256:39a21e7832dbf018803aae152b421fc589563678e2559d36125a9cc4aba2617a
 
 LABEL maintainer="fatherlinux <scott.mccarty@crunchtools.com>"
-LABEL version="1.27.0"
+LABEL version="1.28.0"
 # The base sets this to its own release; the image reports ours.
-LABEL org.opencontainers.image.version="1.27.0"
+LABEL org.opencontainers.image.version="1.28.0"
 LABEL description="claude - the crunchtools build of Claude Code: a toolchain and nested podman for development agents"
 
 # The same versions the production image runs. A new Claude Code or

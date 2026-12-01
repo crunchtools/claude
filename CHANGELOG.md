@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.28.0] - 2026-12-01
+
 ### Added
 
 - GitLab ssh goes through the Trentina gateway (a2165). `/etc/ssh/ssh_config.d/40-claude-seat-gitlab.conf`
