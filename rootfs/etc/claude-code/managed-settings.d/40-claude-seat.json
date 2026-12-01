@@ -64,6 +64,17 @@
             "timeout": 10
           }
         ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "flock -n -E 0 \"${XDG_RUNTIME_DIR:-/dev/shm}/ashigaru-next-${JOSUI_NAME:-seat}.lock\" /usr/libexec/claude-seat/ashigaru-hook next",
+            "async": true,
+            "asyncRewake": true,
+            "timeout": 86400
+          }
+        ]
       }
     ],
     "StopFailure": [

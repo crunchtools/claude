@@ -329,7 +329,9 @@ class ManagedSettingsTest(unittest.TestCase):
         state, desk = "/usr/libexec/claude-seat/seat-state", "/usr/libexec/claude-seat/ashigaru-hook"
         # Both until the Desk cutover: seat-state.json and the Desk.
         self.assertEqual(commands["UserPromptSubmit"], [f"{state} prompt", f"{desk} prompt-submit"])
-        self.assertEqual(commands["Stop"], [f"{state} stop", f"{desk} stop"])
+        lock = "${XDG_RUNTIME_DIR:-/dev/shm}/ashigaru-next-${JOSUI_NAME:-seat}.lock"
+        rearm = f'flock -n -E 0 "{lock}" {desk} next'
+        self.assertEqual(commands["Stop"], [f"{state} stop", f"{desk} stop", rearm])
         self.assertEqual(commands["StopFailure"], [f"{state} stop", f"{desk} stop"])
         self.assertEqual(commands["Notification"], [f"{state} stop", f"{desk} stop"])
         self.assertEqual([group.get("matcher") for group in hooks["Notification"]], ["idle_prompt"])

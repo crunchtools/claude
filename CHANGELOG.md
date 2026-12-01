@@ -6,6 +6,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- A working seat hears the Desk again (a2118). `ashigaru-hook next` started only at SessionStart
+  and exits once it hands over a brief, so a seat at work had no poller and the stall nudge could
+  not reach it. Every Stop now re-arms it, async with asyncRewake, under `flock -n -E 0` on a lock
+  named for the seat, so turns do not stack pollers. The boot gate checks flock ships.
+
 ## [1.27.0] - 2026-11-30
 
 ### Added

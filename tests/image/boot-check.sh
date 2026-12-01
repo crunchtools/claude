@@ -21,6 +21,8 @@ bash -n /usr/local/bin/claude-worker
 test -x /usr/local/bin/claude-worker
 test -x /usr/libexec/claude-seat/seat-state
 test -x /usr/libexec/claude-seat/ashigaru-hook
+# The Stop hook re-arms ashigaru-hook next under flock (a2118).
+flock --version > /dev/null
 # The old names resolve for one release (#41); the old seat hooks do not ship.
 test -x /usr/local/bin/developer-entrypoint
 test -x /usr/local/bin/developer-worker-claude
