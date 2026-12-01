@@ -1,0 +1,95 @@
+#!/usr/bin/env python3
+"""An ssh ProxyCommand that tunnels through the Trentina gateway (a2165).
+
+  ProxyCommand /usr/libexec/claude-seat/ssh-connect-proxy %h %p
+
+Sends `CONNECT host:port` to the proxy in HTTPS_PROXY (https_proxy if that is
+unset), then relays bytes between ssh's stdin/stdout and the tunnel. The seat
+has no ncat or socat, which is what docs/client-egress.md "## SSH" in trentina
+shows. The gateway resolves the name and checks the host-key pin, so the name
+goes as given, not an address.
+
+There is no direct fallback: with no proxy, or a refusal, it exits 1 with the
+gateway's X-Trentina-Reason on stderr. A seat that dialled the host itself
+would be going around the fence, not through it.
+"""
+
+from __future__ import annotations
+
+import os
+import select
+import socket
+import sys
+from urllib.parse import urlsplit
+
+
+def proxy_address() -> tuple[str, int]:
+    url = os.environ.get("HTTPS_PROXY") or os.environ.get("https_proxy") or ""
+    if not url:
+        raise SystemExit("ssh-connect-proxy: HTTPS_PROXY is not set; no gateway to tunnel through")
+    parts = urlsplit(url if "://" in url else "http://" + url)
+    if not parts.hostname:
+        # Not the URL itself: it can carry a username and password.
+        raise SystemExit("ssh-connect-proxy: cannot read a host from HTTPS_PROXY")
+    return parts.hostname, parts.port or 8021
+
+
+def open_tunnel(host: str, port: str) -> tuple[socket.socket, bytes]:
+    """Return the connected socket and any bytes the proxy sent after its headers."""
+    sock = socket.create_connection(proxy_address(), timeout=30)
+    target = f"{host}:{port}"
+    sock.sendall(f"CONNECT {target} HTTP/1.1\r\nHost: {target}\r\n\r\n".encode())
+    head = b""
+    while b"\r\n\r\n" not in head:
+        chunk = sock.recv(4096)
+        if not chunk or len(head) > 16384:
+            raise SystemExit(f"ssh-connect-proxy: the gateway closed before answering CONNECT {target}")
+        head += chunk
+    head, _, rest = head.partition(b"\r\n\r\n")
+    lines = head.decode("latin-1").split("\r\n")
+    status = lines[0].split(" ", 2)
+    if len(status) < 2 or status[1] != "200":
+        reason = next((ln.split(":", 1)[1].strip() for ln in lines[1:]
+                       if ln.lower().startswith("x-trentina-reason:")), "")
+        why = f" (X-Trentina-Reason: {reason})" if reason else ""
+        raise SystemExit(f"ssh-connect-proxy: CONNECT {target} refused: {lines[0]}{why}")
+    sock.settimeout(None)
+    return sock, rest
+
+
+def relay(sock: socket.socket, rest: bytes) -> None:
+    stdin, stdout = sys.stdin.fileno(), sys.stdout.fileno()
+    if rest:
+        os.write(stdout, rest)
+    readers = [stdin, sock]
+    while readers:
+        for src in select.select(readers, [], [])[0]:
+            if src is sock:
+                data = sock.recv(65536)
+                if not data:
+                    return
+                os.write(stdout, data)
+            else:
+                data = os.read(stdin, 65536)
+                if data:
+                    sock.sendall(data)
+                else:
+                    # ssh closed its side: say so, and keep reading the reply.
+                    sock.shutdown(socket.SHUT_WR)
+                    readers.remove(stdin)
+
+
+def main(argv: list[str]) -> int:
+    if len(argv) != 3:
+        print("usage: ssh-connect-proxy HOST PORT", file=sys.stderr)
+        return 2
+    sock, rest = open_tunnel(argv[1], argv[2])
+    try:
+        relay(sock, rest)
+    finally:
+        sock.close()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

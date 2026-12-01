@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- GitLab ssh goes through the Trentina gateway (a2165). `/etc/ssh/ssh_config.d/40-claude-seat-gitlab.conf`
+  gives `gitlab.cee.redhat.com` a ProxyCommand, `/usr/libexec/claude-seat/ssh-connect-proxy`, which
+  sends `CONNECT host:port` to `HTTPS_PROXY` in python3 (the seat has no ncat or socat) and relays.
+  The gateway resolves the name, checks the host-key pin and writes the audit row. No proxy, or a
+  refusal, is an error naming the gateway's reason, never a direct dial.
+
 ### Fixed
 
 - `.sdlc/bin/sdlc` is sdlc's current bootstrap again: cosign comes from Red Hat's hardened image on registry.access.redhat.com, never ghcr.io (a2130).
