@@ -8,6 +8,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- `.sdlc/bin/sdlc` is sdlc's current bootstrap again: cosign comes from Red Hat's hardened image on registry.access.redhat.com, never ghcr.io (a2130).
 - A working seat hears the Desk again (a2118). `ashigaru-hook next` started only at SessionStart
   and exits once it hands over a brief, so a seat at work had no poller and the stall nudge could
   not reach it. Every Stop now re-arms it, async with asyncRewake, under `flock -n -E 0` on a lock
