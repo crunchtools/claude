@@ -83,6 +83,12 @@ class SshConnectProxyTest(unittest.TestCase):
         self.assertEqual(out.returncode, 1)
         self.assertIn(b"HTTPS_PROXY is not set", out.stderr)
 
+    def test_an_unreadable_proxy_is_not_echoed(self) -> None:
+        out = tunnel("http://user:s3cret@:8021")
+        self.assertEqual(out.returncode, 1)
+        self.assertIn(b"cannot read a host from HTTPS_PROXY", out.stderr)
+        self.assertNotIn(b"s3cret", out.stderr)
+
     def test_it_wants_a_host_and_a_port(self) -> None:
         self.assertEqual(tunnel("http://127.0.0.1:1", b"", "onlyhost").returncode, 2)
 

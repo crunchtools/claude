@@ -29,7 +29,8 @@ def proxy_address() -> tuple[str, int]:
         raise SystemExit("ssh-connect-proxy: HTTPS_PROXY is not set; no gateway to tunnel through")
     parts = urlsplit(url if "://" in url else "http://" + url)
     if not parts.hostname:
-        raise SystemExit(f"ssh-connect-proxy: cannot read a host from HTTPS_PROXY={url!r}")
+        # Not the URL itself: it can carry a username and password.
+        raise SystemExit("ssh-connect-proxy: cannot read a host from HTTPS_PROXY")
     return parts.hostname, parts.port or 8021
 
 
