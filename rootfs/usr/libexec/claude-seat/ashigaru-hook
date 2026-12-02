@@ -15,6 +15,15 @@
 #
 # Nothing goes to stdout here, which UserPromptSubmit would add to the
 # conversation.
+#
+# `next` alone is not exec'd. When the Desk has ended this seat's session (24h
+# silent, its item reassigned or halted, a wrap closed before its /clear),
+# `ashigaru hook next` exits 2 with a stale notice that tells the model to ask
+# for /clear. A seat restarted into that session (claude-worker resumes it) or
+# left idle in it has nobody to ask, and sat missing until a person typed
+# /clear (a2168). seat-rejoin types it when that is safe and exits 0 only once
+# the Desk has registered the new session; otherwise the notice reaches the
+# model as before, with seat-rejoin's reason.
 
 skip() {
   # Read the event anyway, so Claude Code never writes into a closed pipe.
@@ -33,4 +42,22 @@ if ! command -v ashigaru > /dev/null 2>&1; then
   echo "ashigaru-hook: the Desk is configured but ashigaru is not installed" >&2
   skip
 fi
-exec ashigaru hook "$@"
+[ "${1:-}" = next ] || exec ashigaru hook "$@"
+
+# The marker is the start of the CLI's stale notice (ashigaru.cli.hooks._stale).
+STALE='Ashigaru Desk: this session is stale'
+here=$(dirname "$0")
+
+dir=$(mktemp -d "${TMPDIR:-/tmp}/ashigaru-next.XXXXXX") || exec ashigaru hook "$@"
+trap 'rm -rf "$dir"' EXIT
+cat > "$dir/event"
+status=0
+ashigaru hook "$@" < "$dir/event" 2> "$dir/err" || status=$?
+if [ "$status" = 2 ] && grep -q "^$STALE" "$dir/err"; then
+  if "$here/seat-rejoin" < "$dir/event" > "$dir/rejoined" 2>> "$dir/err"; then
+    cat "$dir/rejoined" >&2
+    exit 0
+  fi
+fi
+cat "$dir/err" >&2
+exit "$status"

@@ -1004,6 +1004,7 @@ class EntrypointTest(EntrypointCase):
         data = json.loads((self.home / ".claude.json").read_text())
         self.assertTrue(data["hasCompletedOnboarding"])
         self.assertTrue(data["remoteDialogSeen"])
+        self.assertTrue(data["resumeReturnDismissed"])
         self.assertTrue(data["projects"][str(self.home / "work")]["hasTrustDialogAccepted"])
 
     def test_worker_does_not_also_start_the_josui_tmux_session(self) -> None:

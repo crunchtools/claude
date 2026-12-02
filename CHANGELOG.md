@@ -6,6 +6,27 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- A seat whose session the Desk ended rejoins on its own (a2168). After 24 hours silent, a
+  reassign, a halt or a wrap closed before its /clear, the Desk answers the seat's `next` with a
+  stale notice telling the model to ask for /clear; a restarted seat resumes that same session, so
+  it and an idle one sat missing until a person typed /clear. `ashigaru-hook next` now hands that
+  notice to `/usr/libexec/claude-seat/seat-rejoin`, which types /clear into the seat's own tmux
+  pane only when seat-state says it is idle and no person typed into it, the pane is not in
+  copy-mode, and its input box is empty (no half-typed text, no dialog), checked just before
+  send-keys. It types /clear without Enter, reads the pane again, and sends Enter only when the
+  input line is exactly `❯ /clear`; otherwise it refuses, erasing the six characters it typed
+  only while the line still ends with them, so a person's keystroke is never submitted or erased.
+  It also refuses while a client attached to the pane pressed a key in the last 30 seconds,
+  checked before typing and again just before Enter. A lock on the
+  hooks' tmpfs keeps two stale `next`s from both typing. It tries once per ended session, at most every 10 minutes, doubling after each try
+  the Desk did not register, and succeeds only once the Desk has registered the new session within
+  60 seconds; anything else reaches the model as the notice plus why.
+- A restarted worker no longer stops at Claude Code's resume questions (resume from summary,
+  cold-resume quota, newer model): the entrypoint sets `resumeReturnDismissed`, their "never ask
+  again" answer, with the other first-run answers.
+
 ## [1.28.0] - 2026-12-01
 
 ### Added

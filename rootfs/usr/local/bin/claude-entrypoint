@@ -222,8 +222,12 @@ else:
 if edit == "interactive":
     # The first-run questions an unattended worker cannot answer: onboarding,
     # the Remote Control dialog, and trust in the one directory the operator
-    # created for it.
+    # created for it. resumeReturnDismissed is the "never ask again" answer to the
+    # questions a --resume can open (resume from summary, cold-resume quota,
+    # newer model): a restarted worker resumes its session and would sit at one
+    # until someone attached (a2168).
     state["remoteDialogSeen"] = True
+    state["resumeReturnDismissed"] = True
     project = state.setdefault("projects", {}).setdefault(os.environ["JOSUI_TRUST_DIR"], {})
     project["hasTrustDialogAccepted"] = True
 with open(sys.argv[2], "w") as handle:

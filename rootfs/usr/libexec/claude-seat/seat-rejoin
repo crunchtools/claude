@@ -1,0 +1,292 @@
+#!/usr/bin/env python3
+"""Start a new session in a seat whose session the Desk has ended (a2168).
+
+Run by ashigaru-hook when `ashigaru hook next` exits 2 with the Desk's stale
+notice, with the hook's event on stdin. The Desk ends a session after 24h of
+silence, a reassign, a halt, or a wrap closed before its /clear; a restarted
+seat resumes that same session (claude-worker), and an idle one waits. Both sat
+missing until a person typed /clear. This types it for them, but only:
+
+  - when seat-state says the seat is idle and no person typed into it;
+  - into its own tmux pane ($TMUX_PANE), not in copy-mode, whose prompt line is
+    empty and framed as Claude Code's input box, checked immediately before
+    send-keys: half-typed input or a dialog (resume from summary, bypass
+    permissions) is never typed into;
+  - when no client attached to the pane's session pressed a key in the last
+    QUIET seconds;
+  - with the pane's input off for people (select-pane -d) from the last of
+    those checks until Enter: both are made again once it is off, so a
+    keystroke that beat it refuses, and none can land after. send-keys is
+    held back too, so each goes in one tmux call that turns input on, sends
+    and turns it off again; tmux runs a call's commands back to back without
+    reading any client's keyboard. /clear is typed without Enter and the
+    pane read again: Enter goes only when the input line is exactly
+    "❯ /clear", else it refuses, erasing the six characters typed when the
+    line still ends with them. Input is turned back on however it ends,
+    short of the hook being killed in those seconds, when `tmux select-pane
+    -e` gives it back;
+  - under a lock on the hooks' tmpfs, so two stale `next`s never both type;
+  - once per ended session, and no sooner than BACKOFF after the last try,
+    doubling after each try the Desk did not register, up to BACKOFF_MAX.
+
+It succeeds only when the new session is registered with the Desk: the latest
+session (which session-start records before it posts) is a new one and carries
+the registered mark (written only once the Desk accepted it, by session-start or
+by the new session's own `next`), within VERIFY_SECONDS. The old session's
+async hook outlives its /clear, so it waits here. Exit 0 says so on stdout;
+exit 1 says why not on stderr, and ashigaru-hook passes the notice to the model.
+"""
+
+from __future__ import annotations
+
+import fcntl
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+from pathlib import Path
+from typing import Any
+
+BACKOFF = 600.0
+BACKOFF_MAX = 6 * 3600.0
+# The environment override is for the tests.
+VERIFY_SECONDS = float(os.environ.get("SEAT_REJOIN_VERIFY_SECONDS", "60"))
+POLL = 1.0
+# How long the typed /clear may take to show on the input line.
+TYPED_WAIT = 2.0
+TYPED_POLL = 0.1
+# How long the pane's attached clients must have been idle before anything is typed.
+QUIET = 30.0
+CLEAR = "/clear"
+TYPED = f"❯ {CLEAR}"
+# The input box: a rule, the prompt line, a rule.
+RULE = re.compile(r"^─{20,}$")
+PROMPT = "❯"
+UNSAFE = re.compile(r"[^A-Za-z0-9_-]")
+
+
+class Refused(Exception):
+    pass
+
+
+
+
+def state_dir() -> Path:
+    """The Ashigaru hooks' tmpfs directory (ashigaru.cli.hooks._state)."""
+    runtime = os.environ.get("XDG_RUNTIME_DIR")
+    return Path(runtime) / "ashigaru" if runtime else Path(f"/dev/shm/ashigaru-{os.getuid()}")
+
+
+def read_json(path: Path) -> dict[str, Any] | None:
+    try:
+        data = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def read_text(path: Path) -> str | None:
+    try:
+        return path.read_text().strip() or None
+    except OSError:
+        return None
+
+
+def unattended() -> None:
+    seat = read_json(Path.home() / ".claude/seat-state.json")
+    if seat is None:
+        raise Refused("no readable seat-state, so the seat is not known to be idle")
+    if seat.get("turn") == "active":
+        raise Refused("the seat is mid-turn")
+    if seat.get("owner") == "manual":
+        raise Refused("a person is driving this seat")
+
+
+def tmux(*args: str) -> str:
+    try:
+        done = subprocess.run(["tmux", *args], capture_output=True, text=True, timeout=10, check=False)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise Refused(f"tmux {args[0]} failed: {error}") from error
+    if done.returncode != 0:
+        raise Refused(f"tmux {args[0]} failed: {done.stderr.strip() or done.returncode}")
+    return done.stdout
+
+
+def input_box(screen: str) -> list[str] | None:
+    """The lines of the last input box on screen, None when there is none. Claude Code puts a
+    no-break space after the prompt mark."""
+    lines = [line.replace("\xa0", " ").rstrip() for line in screen.splitlines()]
+    rules = [i for i, line in enumerate(lines) if RULE.match(line)]
+    if len(rules) < 2:
+        return None
+    return lines[rules[-2] + 1 : rules[-1]]
+
+
+def quiet(pane: str) -> None:
+    """Refuse when a client attached to the pane's session pressed a key within QUIET seconds."""
+    now = time.time()
+    for line in tmux("list-clients", "-t", pane, "-F", "#{client_activity}").split():
+        try:
+            since = now - float(line)
+        except ValueError as error:
+            raise Refused(f"unreadable client activity {line!r}") from error
+        if since < QUIET:
+            raise Refused(f"a person pressed a key in the pane's session {max(since, 0):.0f}s ago")
+
+
+def pane_ready(pane: str) -> None:
+    if tmux("display-message", "-p", "-t", pane, "#{pane_in_mode}").strip() != "0":
+        raise Refused("the pane is in copy-mode")
+    quiet(pane)
+    if input_box(tmux("capture-pane", "-p", "-t", pane)) != [PROMPT]:
+        raise Refused("the pane's prompt is not empty, or a dialog is open")
+
+
+def typed_alone(pane: str) -> bool:
+    """True once the input line is exactly the /clear typed, within TYPED_WAIT. A keystroke of a
+    person's that landed between the check and the typing shows here, and Enter is never sent."""
+    deadline = time.monotonic() + TYPED_WAIT
+    while True:
+        if input_box(tmux("capture-pane", "-p", "-t", pane)) == [TYPED]:
+            return True
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(TYPED_POLL)
+
+
+def keys(pane: str, *keys: str) -> None:
+    """Send keys to a pane whose input is off for people: tmux runs the three commands back to
+    back, so no person's keystroke lands between them."""
+    tmux("select-pane", "-e", "-t", pane, ";", "send-keys", "-t", pane, *keys, ";", "select-pane", "-d", "-t", pane)
+
+
+def erase(pane: str, why: str) -> None:
+    """Take back the /clear typed and refuse. Backspaces go only when the input line still ends
+    with it; otherwise the line is left as is."""
+    box = input_box(tmux("capture-pane", "-p", "-t", pane))
+    if box and len(box) == 1 and box[0].startswith(PROMPT) and box[0].endswith(CLEAR):
+        keys(pane, *["BSpace"] * len(CLEAR))
+        raise Refused(f"{why}, so the /clear typed was erased and not sent")
+    raise Refused(f"{why}, and the input line no longer ends with the /clear typed, so it was left as is and not sent")
+
+
+def type_clear(pane: str) -> None:
+    """With the pane's input off for people, check it again, type /clear, and press Enter only if
+    the input line then holds it alone; otherwise take it back and refuse."""
+    tmux("select-pane", "-d", "-t", pane)
+    try:
+        pane_ready(pane)
+        keys(pane, "-l", CLEAR)
+        if not typed_alone(pane):
+            erase(pane, "the input line held more than the /clear typed")
+        keys(pane, "Enter")
+    finally:
+        try:
+            tmux("select-pane", "-e", "-t", pane)
+        except Refused as stuck:
+            # Not raised: it would read as a try that sent no Enter. Said, so a person can give it back.
+            print(f"seat-rejoin: the pane's input is still off, `tmux select-pane -e` gives it back: {stuck}", file=sys.stderr)
+
+
+def registered(old: str | None, deadline: float) -> str | None:
+    """The new session once the Desk has registered it, None if not by the deadline."""
+    state = state_dir()
+    while True:
+        latest = read_text(state / "latest-session")
+        if latest and latest != old and (state / f"registered-{UNSAFE.sub('_', latest)}").exists():
+            return latest
+        if time.monotonic() >= deadline:
+            return None
+        time.sleep(POLL)
+
+
+def rejoin(ended: str | None) -> str:
+    pane = os.environ.get("TMUX_PANE")
+    if not pane:
+        raise Refused("the seat is not in tmux")
+    unattended()
+    state = state_dir()
+    try:
+        state.mkdir(mode=0o700, parents=True, exist_ok=True)
+        lock = os.open(state / "rejoin.lock", os.O_RDWR | os.O_CREAT, 0o600)
+    except OSError as error:
+        raise Refused(f"cannot take the rejoin lock: {error}") from error
+    # Held across the record's read-modify-write and the check-type-confirm sequence, so two stale
+    # `next`s (a SessionStart's and a Stop's) cannot both type.
+    try:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as error:
+            raise Refused("another rejoin is in progress") from error
+        return locked_rejoin(pane, state, ended)
+    finally:
+        os.close(lock)
+
+
+def locked_rejoin(pane: str, state: Path, ended: str | None) -> str:
+    old = read_text(state / "latest-session")
+    ended = ended or old
+    record_path = state / "rejoin.json"
+    record = read_json(record_path) or {}
+    if ended and ended in record.get("ended", []):
+        raise Refused(f"already typed /clear once for session {ended}")
+    failures = int(record.get("failures", 0))
+    wait = min(BACKOFF * 2**failures, BACKOFF_MAX)
+    since = time.time() - float(record.get("last", 0))
+    if since < wait:
+        raise Refused(f"backing off: the last /clear was {since:.0f}s ago, the next may come after {wait:.0f}s")
+    pane_ready(pane)
+    # Recorded before typing, so a hook killed mid-way cannot try the same session again.
+    before = record
+    record = {"ended": [*record.get("ended", []), ended][-20:], "last": time.time(), "failures": failures + 1}
+    write(record_path, record)
+    try:
+        type_clear(pane)
+    except Refused:
+        # Enter was never sent, so nothing was submitted and this was no try: put the record back.
+        # Should that fail too, the record stands and only delays the next try.
+        try:
+            write(record_path, before)
+        except Refused as unrecorded:
+            print(f"seat-rejoin: {unrecorded}", file=sys.stderr)
+        raise
+    new = registered(old, time.monotonic() + VERIFY_SECONDS)
+    if new is None:
+        raise Refused(f"typed /clear, but the Desk registered no new session within {VERIFY_SECONDS:.0f}s")
+    try:
+        write(record_path, {**record, "failures": 0})
+    except Refused as unreset:
+        # Registered all the same; the next try only backs off longer. Said in the success line.
+        return f"{new} ({unreset}; the backoff was not reset)"
+    return new
+
+
+def write(path: Path, data: dict[str, Any]) -> None:
+    try:
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        partial = path.with_suffix(".tmp")
+        partial.write_text(json.dumps(data))
+        partial.replace(path)
+    except OSError as error:
+        raise Refused(f"cannot record the attempt, so none is made: {error}") from error
+
+
+def main() -> int:
+    try:
+        event = json.loads(sys.stdin.read() or "{}")
+    except ValueError:
+        event = {}
+    session = event.get("session_id") if isinstance(event, dict) else None
+    try:
+        new = rejoin(session if isinstance(session, str) and session else None)
+    except Refused as refused:
+        print(f"seat-rejoin: did not rejoin: {refused}", file=sys.stderr)
+        return 1
+    print(f"seat-rejoin: the Desk ended this session; typed /clear and the Desk registered {new}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
