@@ -12,6 +12,11 @@ goes as given, not an address.
 There is no direct fallback: with no proxy, or a refusal, it exits 1 with the
 gateway's X-Trentina-Reason on stderr. A seat that dialled the host itself
 would be going around the fence, not through it.
+
+A bare alias (no dot, such as `gloval`) is looked up in `ssh-hosts` in the
+host-provided config dir (JOSUI_CONFIG_DIR, /etc/josui): one `alias name` pair
+per line, `#` comments. The overlay names are private, so the host supplies
+them and the image carries none (a2171); the README shows the form.
 """
 
 from __future__ import annotations
@@ -32,6 +37,25 @@ def proxy_address() -> tuple[str, int]:
         # Not the URL itself: it can carry a username and password.
         raise SystemExit("ssh-connect-proxy: cannot read a host from HTTPS_PROXY")
     return parts.hostname, parts.port or 8021
+
+
+def target_name(host: str) -> str:
+    """The name the gateway is asked for: `host` itself, or a bare alias's ssh-hosts name."""
+    if "." in host:
+        return host
+    path = os.path.join(os.environ.get("JOSUI_CONFIG_DIR") or "/etc/josui", "ssh-hosts")
+    try:
+        with open(path, encoding="utf-8") as fh:
+            lines = fh.read().splitlines()
+    except FileNotFoundError:
+        raise SystemExit(f"ssh-connect-proxy: {host} is an alias and {path} is missing") from None
+    except OSError as err:
+        raise SystemExit(f"ssh-connect-proxy: {host} is an alias and {path} cannot be read: {err.strerror}") from None
+    for line in lines:
+        fields = line.split("#", 1)[0].split()
+        if len(fields) == 2 and fields[0] == host:
+            return fields[1]
+    raise SystemExit(f"ssh-connect-proxy: {path} names no host for the alias {host}")
 
 
 def open_tunnel(host: str, port: str) -> tuple[socket.socket, bytes]:
@@ -83,7 +107,7 @@ def main(argv: list[str]) -> int:
     if len(argv) != 3:
         print("usage: ssh-connect-proxy HOST PORT", file=sys.stderr)
         return 2
-    sock, rest = open_tunnel(argv[1], argv[2])
+    sock, rest = open_tunnel(target_name(argv[1]), argv[2])
     try:
         relay(sock, rest)
     finally:
