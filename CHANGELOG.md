@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.28.1] - 2026-12-02
+
 ### Fixed
 
 - A seat whose session the Desk ended rejoins on its own (a2168). After 24 hours silent, a
