@@ -171,16 +171,12 @@ class SeatRejoinTest(Fixture):
     def test_two_rejoins_at_once_type_once(self) -> None:
         # The Desk is slow to register, so the first holds the lock while the second starts.
         env = {**self.env, "REGISTER": "slow", "SEAT_REJOIN_VERIFY_SECONDS": "3"}
-        event = json.dumps({"session_id": "old"})
-        first = subprocess.Popen(
-            [sys.executable, str(REJOIN)],
-            stdin=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-            env=env,
-            text=True,
-        )
-        first.stdin.write(event)
-        first.stdin.close()
+        event = self.root / "event"
+        event.write_text(json.dumps({"session_id": "old"}))
+        with event.open() as stdin:
+            first = subprocess.Popen(
+                [sys.executable, str(REJOIN)], stdin=stdin, stderr=subprocess.DEVNULL, env=env, text=True
+            )
         deadline = time.monotonic() + 5
         while not (self.log.exists() and "Enter" in self.log.read_text()) and time.monotonic() < deadline:
             time.sleep(0.05)
