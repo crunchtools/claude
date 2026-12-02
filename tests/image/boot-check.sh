@@ -28,18 +28,29 @@ tmux -V > /dev/null
 t=$(mktemp -d)
 mkdir -p "$t/.claude" "$t/run/ashigaru"
 echo '{"turn": "idle"}' > "$t/.claude/seat-state.json"
-rule=$(printf '─%.0s' $(seq 40))
-printf '%s\n❯ \n%s\n' "$rule" "$rule" > "$t/screen"
-printf '#!/bin/sh\ncat "$1"\nstty -echo\nexec cat > "$2"\n' > "$t/show"
-chmod +x "$t/show"
-tmux -S "$t/sock" -f /dev/null new-session -d -x 200 -y 50 "$t/show" "$t/screen" "$t/got"
+# The pane draws an input box holding what is typed, and on Enter writes the line to $t/got.
+cat > "$t/show" <<'PY'
+import os, sys, tty
+rule, line = "─" * 40, ""
+tty.setraw(0)
+while True:
+    sys.stdout.write(f"\x1b[2J\x1b[H{rule}\r\n❯\xa0{line}\r\n{rule}\r\n")
+    sys.stdout.flush()
+    key = os.read(0, 1).decode()
+    if key in "\r\n":
+        break
+    line = line[:-1] if key in "\x7f\x08" else line + key
+with open(sys.argv[1], "w") as got:
+    got.write(line + "\n")
+PY
+tmux -S "$t/sock" -f /dev/null new-session -d -x 200 -y 50 python3 "$t/show" "$t/got"
 sleep 1
 # Nothing registers a session here, so the try is typed and then fails on the Desk's side.
 said=$(echo '{}' | HOME=$t XDG_RUNTIME_DIR=$t/run TMUX=$t/sock,0,0 SEAT_REJOIN_VERIFY_SECONDS=1 \
   TMUX_PANE=$(tmux -S "$t/sock" list-panes -F '#{pane_id}') /usr/libexec/claude-seat/seat-rejoin 2>&1 || true)
 [[ $said == *"registered no new session"* ]]
 test "$(cat "$t/got")" = /clear
-tmux -S "$t/sock" kill-server
+tmux -S "$t/sock" kill-server 2> /dev/null || true
 rm -rf "$t"
 # ashigaru-hook matches the CLI's stale notice by its first words: a CLI whose wording moved fails here.
 python3 -c 'from ashigaru.cli.hooks import _stale; assert _stale("x").startswith("Ashigaru Desk: this session is stale")'

@@ -15,7 +15,10 @@ All notable changes to this project are documented here. The format follows
   notice to `/usr/libexec/claude-seat/seat-rejoin`, which types /clear into the seat's own tmux
   pane only when seat-state says it is idle and no person typed into it, the pane is not in
   copy-mode, and its input box is empty (no half-typed text, no dialog), checked just before
-  send-keys. It tries once per ended session, at most every 10 minutes, doubling after each try
+  send-keys. It types /clear without Enter, reads the pane again, and sends Enter only when the
+  input line is exactly `❯ /clear`; otherwise it erases the six characters it typed and refuses,
+  so a keystroke landing between the check and the typing is never submitted. A lock on the
+  hooks' tmpfs keeps two stale `next`s from both typing. It tries once per ended session, at most every 10 minutes, doubling after each try
   the Desk did not register, and succeeds only once the Desk has registered the new session within
   60 seconds; anything else reaches the model as the notice plus why.
 - A restarted worker no longer stops at Claude Code's resume questions (resume from summary,

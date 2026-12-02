@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import subprocess
@@ -17,6 +18,11 @@ HOOK = SEAT / "ashigaru-hook"
 RULE = "─" * 60
 EMPTY = f"╭ Claude Code\n\n❯ hi\n● hello\n{RULE}\n❯ \n{RULE}\n  Opus | 2%\n  ⏵⏵ bypass permissions on\n"
 HALF_TYPED = EMPTY.replace("\n❯ \n", "\n❯ fix the te\n")
+# After typing: Claude Code shows the line with a no-break space, and the race shows a person's keystrokes.
+TYPED = EMPTY.replace("\n❯ \n", "\n❯\xa0/clear\n").replace(
+    "╭ Claude Code\n", "╭ Claude Code\n  ❯ /clear  Start a new session\n"
+)
+RACE = EMPTY.replace("\n❯ \n", "\n❯ rm -rf x/clear\n")
 TWO_LINES = EMPTY.replace("\n❯ \n", "\n❯ first line\n  second\n")
 SUMMARY_DIALOG = (
     f"╭ Claude Code\n{RULE}\n This session is 3h old and 210k tokens.\n"
@@ -39,9 +45,10 @@ TMUX = """#!/bin/sh
 echo "$*" >> "$TMUX_LOG"
 case "$1" in
 display-message) echo "${PANE_MODE:-0}" ;;
-capture-pane) cat "$SCREEN" ;;
+capture-pane) if [ -e "$STATE/typed" ]; then cat "$AFTER"; else cat "$SCREEN"; fi ;;
 send-keys)
   if [ -n "${SEND_FAILS:-}" ]; then echo "no server running" >&2; exit 1; fi
+  case "$*" in *" -l /clear") : > "$STATE/typed" ;; *BSpace*) rm -f "$STATE/typed" ;; esac
   case "$*" in *Enter)
     [ -z "${REGISTER:-}" ] || echo new-session > "$STATE/latest-session"
     [ "${REGISTER:-}" != yes ] || : > "$STATE/registered-new-session"
@@ -66,6 +73,8 @@ class Fixture(unittest.TestCase):
         self.log = self.root / "tmux.log"
         self.screen = self.root / "screen"
         self.screen.write_text(EMPTY)
+        self.after = self.root / "after"
+        self.after.write_text(TYPED)
         self.state = self.root / "run/ashigaru"
         self.state.mkdir(parents=True, mode=0o700)
         (self.state / "latest-session").write_text("old")
@@ -79,6 +88,7 @@ class Fixture(unittest.TestCase):
             "TMUX_PANE": "%0",
             "TMUX_LOG": str(self.log),
             "SCREEN": str(self.screen),
+            "AFTER": str(self.after),
             "STATE": str(self.state),
             "REGISTER": "yes",
             "SEAT_REJOIN_VERIFY_SECONDS": "1",
@@ -133,6 +143,51 @@ class SeatRejoinTest(Fixture):
         # Nothing was typed, so the session may be tried again at once.
         self.assertEqual(self.record(), {})
         self.assertEqual(self.rejoin().returncode, 0)
+
+    def test_a_keystroke_landing_after_the_check_is_erased_not_sent(self) -> None:
+        # A person typed between the empty-prompt check and the typing: the line is theirs plus /clear.
+        self.after.write_text(RACE)
+        result = self.rejoin()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("erased and not sent", result.stderr)
+        self.assertEqual(
+            self.typed(), ["send-keys -t %0 -l /clear", "send-keys -t %0 " + " ".join(["BSpace"] * 6)]
+        )
+        # Nothing was submitted, so the session is not spent.
+        self.assertEqual(self.record(), {})
+
+    def test_a_typed_line_that_never_shows_is_erased_not_sent(self) -> None:
+        self.after.write_text(EMPTY)
+        self.assertIn("erased and not sent", self.rejoin().stderr)
+        self.assertNotIn("send-keys -t %0 Enter", self.typed())
+
+    def test_a_held_lock_types_nothing(self) -> None:
+        # Another stale `next` is mid-rejoin.
+        with open(self.state / "rejoin.lock", "a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            self.assert_refused(self.rejoin(), "another rejoin is in progress")
+        self.assertFalse((self.state / "rejoin.json").exists())
+
+    def test_two_rejoins_at_once_type_once(self) -> None:
+        # The Desk is slow to register, so the first holds the lock while the second starts.
+        env = {**self.env, "REGISTER": "slow", "SEAT_REJOIN_VERIFY_SECONDS": "3"}
+        event = json.dumps({"session_id": "old"})
+        first = subprocess.Popen(
+            [sys.executable, str(REJOIN)],
+            stdin=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            env=env,
+            text=True,
+        )
+        first.stdin.write(event)
+        first.stdin.close()
+        deadline = time.monotonic() + 5
+        while not (self.log.exists() and "Enter" in self.log.read_text()) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        second = self.rejoin("other", REGISTER="slow")
+        first.wait(timeout=10)
+        self.assertIn("another rejoin is in progress", second.stderr)
+        self.assertEqual(self.typed().count("send-keys -t %0 Enter"), 1)
 
     def test_a_record_that_cannot_be_written_types_nothing(self) -> None:
         (self.state / "rejoin.tmp").mkdir()
