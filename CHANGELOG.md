@@ -16,8 +16,10 @@ All notable changes to this project are documented here. The format follows
   pane only when seat-state says it is idle and no person typed into it, the pane is not in
   copy-mode, and its input box is empty (no half-typed text, no dialog), checked just before
   send-keys. It types /clear without Enter, reads the pane again, and sends Enter only when the
-  input line is exactly `❯ /clear`; otherwise it erases the six characters it typed and refuses,
-  so a keystroke landing between the check and the typing is never submitted. A lock on the
+  input line is exactly `❯ /clear`; otherwise it refuses, erasing the six characters it typed
+  only while the line still ends with them, so a person's keystroke is never submitted or erased.
+  It also refuses while a client attached to the pane pressed a key in the last 30 seconds,
+  checked before typing and again just before Enter. A lock on the
   hooks' tmpfs keeps two stale `next`s from both typing. It tries once per ended session, at most every 10 minutes, doubling after each try
   the Desk did not register, and succeeds only once the Desk has registered the new session within
   60 seconds; anything else reaches the model as the notice plus why.

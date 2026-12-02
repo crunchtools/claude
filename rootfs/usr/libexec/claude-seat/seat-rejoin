@@ -13,8 +13,13 @@ missing until a person typed /clear. This types it for them, but only:
     send-keys: half-typed input or a dialog (resume from summary, bypass
     permissions) is never typed into. /clear is typed without Enter and the
     pane read again: Enter goes only when the input line is exactly
-    "❯ /clear", else the six characters typed are erased and it refuses, so a
-    keystroke landing between the check and the typing is never submitted;
+    "❯ /clear", else it refuses, erasing the six characters typed only when
+    the line still ends with them, so a keystroke landing between the check
+    and the typing is never submitted and never erased;
+  - when no client attached to the pane's session pressed a key in the last
+    QUIET seconds, checked before typing and again just before Enter: a
+    person at the keyboard is the only source of keystrokes in that gap, and
+    tmux cannot hold theirs back without holding back send-keys too;
   - under a lock on the hooks' tmpfs, so two stale `next`s never both type;
   - once per ended session, and no sooner than BACKOFF after the last try,
     doubling after each try the Desk did not register, up to BACKOFF_MAX.
@@ -47,6 +52,8 @@ POLL = 1.0
 # How long the typed /clear may take to show on the input line.
 TYPED_WAIT = 2.0
 TYPED_POLL = 0.1
+# How long the pane's attached clients must have been idle before anything is typed.
+QUIET = 30.0
 CLEAR = "/clear"
 TYPED = f"❯ {CLEAR}"
 # The input box: a rule, the prompt line, a rule.
@@ -112,9 +119,22 @@ def input_box(screen: str) -> list[str] | None:
     return lines[rules[-2] + 1 : rules[-1]]
 
 
+def quiet(pane: str) -> None:
+    """Refuse when a client attached to the pane's session pressed a key within QUIET seconds."""
+    now = time.time()
+    for line in tmux("list-clients", "-t", pane, "-F", "#{client_activity}").split():
+        try:
+            since = now - float(line)
+        except ValueError as error:
+            raise Refused(f"unreadable client activity {line!r}") from error
+        if since < QUIET:
+            raise Refused(f"a person pressed a key in the pane's session {max(since, 0):.0f}s ago")
+
+
 def pane_ready(pane: str) -> None:
     if tmux("display-message", "-p", "-t", pane, "#{pane_in_mode}").strip() != "0":
         raise Refused("the pane is in copy-mode")
+    quiet(pane)
     if input_box(tmux("capture-pane", "-p", "-t", pane)) != [PROMPT]:
         raise Refused("the pane's prompt is not empty, or a dialog is open")
 
@@ -131,13 +151,26 @@ def typed_alone(pane: str) -> bool:
         time.sleep(TYPED_POLL)
 
 
+def erase(pane: str, why: str) -> None:
+    """Take back the /clear typed and refuse. Backspaces go only when the input line still ends
+    with it, so they never eat a person's keystrokes; otherwise the line is left for them."""
+    box = input_box(tmux("capture-pane", "-p", "-t", pane))
+    if box and len(box) == 1 and box[0].startswith(PROMPT) and box[0].endswith(CLEAR):
+        tmux("send-keys", "-t", pane, *["BSpace"] * len(CLEAR))
+        raise Refused(f"{why}, so the /clear typed was erased and not sent")
+    raise Refused(f"{why}, and the input line no longer ends with the /clear typed, so it was left as is and not sent")
+
+
 def type_clear(pane: str) -> None:
-    """Type /clear, and press Enter only if the input line then holds it alone; otherwise erase
-    exactly what was typed and refuse."""
+    """Type /clear, and press Enter only if the input line then holds it alone and the pane's
+    clients are still quiet; otherwise take it back and refuse."""
     tmux("send-keys", "-t", pane, "-l", CLEAR)
     if not typed_alone(pane):
-        tmux("send-keys", "-t", pane, *["BSpace"] * len(CLEAR))
-        raise Refused("the input line held more than the /clear typed, so it was erased and not sent")
+        erase(pane, "the input line held more than the /clear typed")
+    try:
+        quiet(pane)
+    except Refused as busy:
+        erase(pane, str(busy))
     tmux("send-keys", "-t", pane, "Enter")
 
 

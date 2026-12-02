@@ -23,6 +23,8 @@ TYPED = EMPTY.replace("\n❯ \n", "\n❯\xa0/clear\n").replace(
     "╭ Claude Code\n", "╭ Claude Code\n  ❯ /clear  Start a new session\n"
 )
 RACE = EMPTY.replace("\n❯ \n", "\n❯ rm -rf x/clear\n")
+# A keystroke that landed while /clear was being typed: the line no longer ends with what was typed.
+INTERLEAVED = EMPTY.replace("\n❯ \n", "\n❯ /clxear\n")
 TWO_LINES = EMPTY.replace("\n❯ \n", "\n❯ first line\n  second\n")
 SUMMARY_DIALOG = (
     f"╭ Claude Code\n{RULE}\n This session is 3h old and 210k tokens.\n"
@@ -39,12 +41,14 @@ STALE = (
     "Desk assignment is no longer yours: stop work on it and do not push, comment or report on it. Ask "
     "for /clear to rejoin."
 )
-# A stand-in tmux: the pane's mode and screen from the environment, send-keys logged, and on Enter the
-# new session started (REGISTER=yes registered with the Desk, slow only started).
+# A stand-in tmux: the pane's mode, screen and clients' last keystroke (before and after /clear is
+# typed) from the environment, send-keys logged, and on Enter the new session started (REGISTER=yes
+# registered with the Desk, slow only started).
 TMUX = """#!/bin/sh
 echo "$*" >> "$TMUX_LOG"
 case "$1" in
 display-message) echo "${PANE_MODE:-0}" ;;
+list-clients) if [ -e "$STATE/typed" ]; then echo "${ACTIVE_AFTER:-}"; else echo "${ACTIVE:-}"; fi ;;
 capture-pane) if [ -e "$STATE/typed" ]; then cat "$AFTER"; else cat "$SCREEN"; fi ;;
 send-keys)
   if [ -n "${SEND_FAILS:-}" ]; then echo "no server running" >&2; exit 1; fi
@@ -156,10 +160,40 @@ class SeatRejoinTest(Fixture):
         # Nothing was submitted, so the session is not spent.
         self.assertEqual(self.record(), {})
 
-    def test_a_typed_line_that_never_shows_is_erased_not_sent(self) -> None:
+    def test_a_typed_line_that_never_shows_is_not_sent_or_erased(self) -> None:
+        # The line does not end with /clear, so backspaces could only eat something else.
         self.after.write_text(EMPTY)
-        self.assertIn("erased and not sent", self.rejoin().stderr)
-        self.assertNotIn("send-keys -t %0 Enter", self.typed())
+        self.assertIn("left as is and not sent", self.rejoin().stderr)
+        self.assertEqual(self.typed(), ["send-keys -t %0 -l /clear"])
+
+    def test_a_keystroke_landing_mid_typing_is_left_for_the_person(self) -> None:
+        self.after.write_text(INTERLEAVED)
+        result = self.rejoin()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("left as is and not sent", result.stderr)
+        self.assertEqual(self.typed(), ["send-keys -t %0 -l /clear"])
+        self.assertEqual(self.record(), {})
+
+    def test_a_person_active_in_the_session_is_not_typed_over(self) -> None:
+        self.assert_refused(self.rejoin(ACTIVE=f"{time.time() - 5:.0f}"), "a person pressed a key")
+        self.assertFalse((self.state / "rejoin.json").exists())
+
+    def test_a_person_who_starts_typing_before_enter_is_not_submitted(self) -> None:
+        result = self.rejoin(ACTIVE_AFTER=f"{time.time():.0f}")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("a person pressed a key", result.stderr)
+        self.assertEqual(
+            self.typed(), ["send-keys -t %0 -l /clear", "send-keys -t %0 " + " ".join(["BSpace"] * 6)]
+        )
+        self.assertEqual(self.record(), {})
+
+    def test_an_attached_client_idle_for_a_while_is_no_bar(self) -> None:
+        idle = f"{time.time() - 300:.0f}"
+        self.assertEqual(self.rejoin(ACTIVE=idle, ACTIVE_AFTER=idle).returncode, 0)
+
+    def test_a_lock_that_cannot_be_opened_types_nothing(self) -> None:
+        (self.state / "rejoin.lock").mkdir()
+        self.assert_refused(self.rejoin(), "cannot take the rejoin lock")
 
     def test_a_held_lock_types_nothing(self) -> None:
         # Another stale `next` is mid-rejoin.
