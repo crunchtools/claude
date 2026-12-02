@@ -11,15 +11,20 @@ missing until a person typed /clear. This types it for them, but only:
   - into its own tmux pane ($TMUX_PANE), not in copy-mode, whose prompt line is
     empty and framed as Claude Code's input box, checked immediately before
     send-keys: half-typed input or a dialog (resume from summary, bypass
-    permissions) is never typed into. /clear is typed without Enter and the
-    pane read again: Enter goes only when the input line is exactly
-    "❯ /clear", else it refuses, erasing the six characters typed only when
-    the line still ends with them, so a keystroke landing between the check
-    and the typing is never submitted and never erased;
+    permissions) is never typed into;
   - when no client attached to the pane's session pressed a key in the last
-    QUIET seconds, checked before typing and again just before Enter: a
-    person at the keyboard is the only source of keystrokes in that gap, and
-    tmux cannot hold theirs back without holding back send-keys too;
+    QUIET seconds;
+  - with the pane's input off for people (select-pane -d) from the last of
+    those checks until Enter: both are made again once it is off, so a
+    keystroke that beat it refuses, and none can land after. send-keys is
+    held back too, so each goes in one tmux call that turns input on, sends
+    and turns it off again; tmux runs a call's commands back to back without
+    reading any client's keyboard. /clear is typed without Enter and the
+    pane read again: Enter goes only when the input line is exactly
+    "❯ /clear", else it refuses, erasing the six characters typed when the
+    line still ends with them. Input is turned back on however it ends,
+    short of the hook being killed in those seconds, when `tmux select-pane
+    -e` gives it back;
   - under a lock on the hooks' tmpfs, so two stale `next`s never both type;
   - once per ended session, and no sooner than BACKOFF after the last try,
     doubling after each try the Desk did not register, up to BACKOFF_MAX.
@@ -151,27 +156,38 @@ def typed_alone(pane: str) -> bool:
         time.sleep(TYPED_POLL)
 
 
+def keys(pane: str, *keys: str) -> None:
+    """Send keys to a pane whose input is off for people: tmux runs the three commands back to
+    back, so no person's keystroke lands between them."""
+    tmux("select-pane", "-e", "-t", pane, ";", "send-keys", "-t", pane, *keys, ";", "select-pane", "-d", "-t", pane)
+
+
 def erase(pane: str, why: str) -> None:
     """Take back the /clear typed and refuse. Backspaces go only when the input line still ends
-    with it, so they never eat a person's keystrokes; otherwise the line is left for them."""
+    with it; otherwise the line is left as is."""
     box = input_box(tmux("capture-pane", "-p", "-t", pane))
     if box and len(box) == 1 and box[0].startswith(PROMPT) and box[0].endswith(CLEAR):
-        tmux("send-keys", "-t", pane, *["BSpace"] * len(CLEAR))
+        keys(pane, *["BSpace"] * len(CLEAR))
         raise Refused(f"{why}, so the /clear typed was erased and not sent")
     raise Refused(f"{why}, and the input line no longer ends with the /clear typed, so it was left as is and not sent")
 
 
 def type_clear(pane: str) -> None:
-    """Type /clear, and press Enter only if the input line then holds it alone and the pane's
-    clients are still quiet; otherwise take it back and refuse."""
-    tmux("send-keys", "-t", pane, "-l", CLEAR)
-    if not typed_alone(pane):
-        erase(pane, "the input line held more than the /clear typed")
+    """With the pane's input off for people, check it again, type /clear, and press Enter only if
+    the input line then holds it alone; otherwise take it back and refuse."""
+    tmux("select-pane", "-d", "-t", pane)
     try:
-        quiet(pane)
-    except Refused as busy:
-        erase(pane, str(busy))
-    tmux("send-keys", "-t", pane, "Enter")
+        pane_ready(pane)
+        keys(pane, "-l", CLEAR)
+        if not typed_alone(pane):
+            erase(pane, "the input line held more than the /clear typed")
+        keys(pane, "Enter")
+    finally:
+        try:
+            tmux("select-pane", "-e", "-t", pane)
+        except Refused as stuck:
+            # Not raised: it would read as a try that sent no Enter. Said, so a person can give it back.
+            print(f"seat-rejoin: the pane's input is still off, `tmux select-pane -e` gives it back: {stuck}", file=sys.stderr)
 
 
 def registered(old: str | None, deadline: float) -> str | None:

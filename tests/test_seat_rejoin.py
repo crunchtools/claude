@@ -41,24 +41,31 @@ STALE = (
     "Desk assignment is no longer yours: stop work on it and do not push, comment or report on it. Ask "
     "for /clear to rejoin."
 )
-# A stand-in tmux: the pane's mode, screen and clients' last keystroke (before and after /clear is
-# typed) from the environment, send-keys logged, and on Enter the new session started (REGISTER=yes
-# registered with the Desk, slow only started).
+# A stand-in tmux: the pane's mode, screen and clients' last keystroke (before and once input is
+# off) from the environment, each command of a `;` list logged, and on Enter the new session started
+# (REGISTER=yes registered with the Desk, slow only started).
 TMUX = """#!/bin/sh
-echo "$*" >> "$TMUX_LOG"
-case "$1" in
-display-message) echo "${PANE_MODE:-0}" ;;
-list-clients) if [ -e "$STATE/typed" ]; then echo "${ACTIVE_AFTER:-}"; else echo "${ACTIVE:-}"; fi ;;
-capture-pane) if [ -e "$STATE/typed" ]; then cat "$AFTER"; else cat "$SCREEN"; fi ;;
-send-keys)
-  if [ -n "${SEND_FAILS:-}" ]; then echo "no server running" >&2; exit 1; fi
-  case "$*" in *" -l /clear") : > "$STATE/typed" ;; *BSpace*) rm -f "$STATE/typed" ;; esac
-  case "$*" in *Enter)
-    [ -z "${REGISTER:-}" ] || echo new-session > "$STATE/latest-session"
-    [ "${REGISTER:-}" != yes ] || : > "$STATE/registered-new-session"
-    [ -z "${BLOCK_RECORD:-}" ] || mkdir "$STATE/rejoin.tmp" ;;
-  esac ;;
-esac
+run() {
+  echo "$*" >> "$TMUX_LOG"
+  case "$1" in
+  display-message) echo "${PANE_MODE:-0}" ;;
+  list-clients) if [ -e "$STATE/off" ]; then echo "${ACTIVE_OFF:-${ACTIVE:-}}"; else echo "${ACTIVE:-}"; fi ;;
+  capture-pane) if [ -e "$STATE/typed" ]; then cat "$AFTER"; else cat "$SCREEN"; fi ;;
+  select-pane)
+    case "$*" in *-d*) : > "$STATE/off" ;; *) rm -f "$STATE/off" ;; esac
+    case "$*" in *-e*) [ -z "${ON_FAILS:-}" ] || [ ! -e "$STATE/entered" ] || return 1 ;; esac ;;
+  send-keys)
+    if [ -n "${SEND_FAILS:-}" ]; then echo "no server running" >&2; return 1; fi
+    case "$*" in *" -l /clear") : > "$STATE/typed" ;; *BSpace*) rm -f "$STATE/typed" ;; esac
+    case "$*" in *Enter)
+      : > "$STATE/entered"
+      [ -z "${REGISTER:-}" ] || echo new-session > "$STATE/latest-session"
+      [ "${REGISTER:-}" != yes ] || : > "$STATE/registered-new-session"
+      [ -z "${BLOCK_RECORD:-}" ] || mkdir "$STATE/rejoin.tmp" ;;
+    esac ;;
+  esac
+}
+echo "$*" | tr ';' '\\n' | while read -r line; do run $line || exit 1; done
 """
 
 
@@ -116,6 +123,9 @@ class Fixture(unittest.TestCase):
         calls = self.log.read_text().splitlines() if self.log.exists() else []
         return [call for call in calls if call.startswith("send-keys")]
 
+    def panes(self) -> list[str]:
+        return [call for call in self.log.read_text().splitlines() if call.startswith("select-pane")]
+
     def record(self) -> dict[str, object]:
         return json.loads((self.state / "rejoin.json").read_text())
 
@@ -143,7 +153,7 @@ class SeatRejoinTest(Fixture):
     def test_a_send_keys_failure_is_a_failure_and_no_try(self) -> None:
         result = self.rejoin(SEND_FAILS="1")
         self.assertEqual(result.returncode, 1)
-        self.assertIn("tmux send-keys failed: no server running", result.stderr)
+        self.assertIn("failed: no server running", result.stderr)
         # Nothing was typed, so the session may be tried again at once.
         self.assertEqual(self.record(), {})
         self.assertEqual(self.rejoin().returncode, 0)
@@ -178,18 +188,44 @@ class SeatRejoinTest(Fixture):
         self.assert_refused(self.rejoin(ACTIVE=f"{time.time() - 5:.0f}"), "a person pressed a key")
         self.assertFalse((self.state / "rejoin.json").exists())
 
-    def test_a_person_who_starts_typing_before_enter_is_not_submitted(self) -> None:
-        result = self.rejoin(ACTIVE_AFTER=f"{time.time():.0f}")
+    def test_a_keystroke_that_beat_the_input_lock_refuses(self) -> None:
+        result = self.rejoin(ACTIVE_OFF=f"{time.time():.0f}")
         self.assertEqual(result.returncode, 1)
         self.assertIn("a person pressed a key", result.stderr)
-        self.assertEqual(
-            self.typed(), ["send-keys -t %0 -l /clear", "send-keys -t %0 " + " ".join(["BSpace"] * 6)]
-        )
+        self.assertEqual(self.typed(), [])
+        self.assertEqual(self.panes(), ["select-pane -d -t %0", "select-pane -e -t %0"])
         self.assertEqual(self.record(), {})
+
+    def test_people_cannot_type_from_the_last_check_to_enter(self) -> None:
+        self.assertEqual(self.rejoin().returncode, 0)
+        calls = [
+            c
+            for c in self.log.read_text().splitlines()
+            if c.split()[0] in ("select-pane", "send-keys", "list-clients", "capture-pane")
+        ]
+        off = calls.index("select-pane -d -t %0")
+        self.assertIn("list-clients -t %0 -F #{client_activity}", calls[off:])
+        for i, call in enumerate(calls):
+            if call.startswith("send-keys"):
+                self.assertEqual(
+                    (calls[i - 1], calls[i + 1]), ("select-pane -e -t %0", "select-pane -d -t %0")
+                )
+        self.assertEqual(calls[-1], "select-pane -e -t %0")
+
+    def test_input_comes_back_when_typing_fails(self) -> None:
+        self.after.write_text(RACE)
+        self.assertEqual(self.rejoin().returncode, 1)
+        self.assertEqual(self.panes()[-1], "select-pane -e -t %0")
+
+    def test_input_that_cannot_be_turned_back_on_is_said_not_a_failed_try(self) -> None:
+        # Enter went, so the rejoin stands; the input left off is said for a person to give back.
+        result = self.rejoin(ON_FAILS="1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("input is still off", result.stderr)
 
     def test_an_attached_client_idle_for_a_while_is_no_bar(self) -> None:
         idle = f"{time.time() - 300:.0f}"
-        self.assertEqual(self.rejoin(ACTIVE=idle, ACTIVE_AFTER=idle).returncode, 0)
+        self.assertEqual(self.rejoin(ACTIVE=idle).returncode, 0)
 
     def test_a_lock_that_cannot_be_opened_types_nothing(self) -> None:
         (self.state / "rejoin.lock").mkdir()
