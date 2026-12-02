@@ -6,6 +6,16 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- A seat whose session the Desk ended rejoins on its own (a2168). After 24 hours silent, a
+  reassign, a halt or a wrap closed before its /clear, the Desk answers the seat's `next` with a
+  stale notice telling the model to ask for /clear; a restarted seat resumes that same session, so
+  it and an idle one sat missing until a person typed /clear. `ashigaru-hook next` now types /clear
+  into its own tmux pane when the seat is idle and no person is driving it (seat-state), so the new
+  session registers free within a minute. A seat mid-turn, one a person typed into, or one outside
+  tmux still gets the notice.
+
 ## [1.28.0] - 2026-12-01
 
 ### Added

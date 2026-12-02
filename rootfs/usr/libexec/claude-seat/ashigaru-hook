@@ -15,6 +15,17 @@
 #
 # Nothing goes to stdout here, which UserPromptSubmit would add to the
 # conversation.
+#
+# `next` alone is not exec'd. When the Desk has ended this seat's session (24h
+# silent, its item reassigned or halted, a wrap closed before its /clear),
+# `ashigaru hook next` exits 2 with a stale notice that tells the model to ask
+# for /clear. A seat restarted into that session (claude-worker resumes it) or
+# left idle in it has nobody to ask, and sat missing until a person typed
+# /clear (a2168). So an idle seat no person is driving types /clear into its
+# own pane: the new session's SessionStart registers it with the Desk, free,
+# and seat-state pins it for the next respawn. A seat mid-turn, one a person
+# typed into (seat-state's owner manual), or one outside tmux still gets the
+# notice, as before.
 
 skip() {
   # Read the event anyway, so Claude Code never writes into a closed pipe.
@@ -33,4 +44,37 @@ if ! command -v ashigaru > /dev/null 2>&1; then
   echo "ashigaru-hook: the Desk is configured but ashigaru is not installed" >&2
   skip
 fi
-exec ashigaru hook "$@"
+[ "${1:-}" = next ] || exec ashigaru hook "$@"
+
+# The marker is the start of the CLI's stale notice (ashigaru.cli.hooks._stale).
+STALE='Ashigaru Desk: this session is stale'
+
+# True when this seat is idle and no person is driving it, by seat-state.json.
+# No file, or one that cannot be read, is not idle: leave it to the notice.
+unattended() {
+  python3 -c '
+import json, sys
+try:
+    with open(sys.argv[1]) as handle:
+        state = json.load(handle)
+except (OSError, ValueError):
+    sys.exit(1)
+sys.exit(0 if state.get("turn") != "active" and state.get("owner") != "manual" else 1)
+' "$HOME/.claude/seat-state.json" 2> /dev/null
+}
+
+rejoin() {
+  [ -n "${TMUX_PANE:-}" ] && command -v tmux > /dev/null 2>&1 && unattended || return 1
+  tmux send-keys -t "$TMUX_PANE" -l /clear && tmux send-keys -t "$TMUX_PANE" Enter
+}
+
+err=$(mktemp "${TMPDIR:-/tmp}/ashigaru-next.XXXXXX") || exec ashigaru hook "$@"
+trap 'rm -f "$err"' EXIT
+status=0
+ashigaru hook "$@" 2> "$err" || status=$?
+if [ "$status" = 2 ] && grep -q "^$STALE" "$err" && rejoin; then
+  echo "ashigaru-hook: the Desk ended this session; typed /clear to rejoin" >&2
+  exit 0
+fi
+cat "$err" >&2
+exit "$status"
