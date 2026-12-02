@@ -138,17 +138,28 @@ def rejoin(ended: str | None) -> str:
         raise Refused(f"backing off: the last /clear was {since:.0f}s ago, the next may come after {wait:.0f}s")
     pane_ready(pane)
     # Recorded before typing, so a hook killed mid-way cannot try the same session again.
+    before = record
     record = {"ended": [*record.get("ended", []), ended][-20:], "last": time.time(), "failures": failures + 1}
     write(record_path, record)
-    tmux("send-keys", "-t", pane, "-l", "/clear")
+    try:
+        tmux("send-keys", "-t", pane, "-l", "/clear")
+    except Refused:
+        # Nothing was typed, so this was no try: put the record back. Should that fail too, the
+        # record stands and only delays the next try.
+        try:
+            write(record_path, before)
+        except Refused as unrecorded:
+            print(f"seat-rejoin: {unrecorded}", file=sys.stderr)
+        raise
     tmux("send-keys", "-t", pane, "Enter")
     new = registered(old, time.monotonic() + VERIFY_SECONDS)
     if new is None:
         raise Refused(f"typed /clear, but the Desk registered no new session within {VERIFY_SECONDS:.0f}s")
     try:
         write(record_path, {**record, "failures": 0})
-    except Refused:
-        pass  # registered all the same; the next try only backs off longer
+    except Refused as unreset:
+        # Registered all the same; the next try only backs off longer. Said in the success line.
+        return f"{new} ({unreset}; the backoff was not reset)"
     return new
 
 

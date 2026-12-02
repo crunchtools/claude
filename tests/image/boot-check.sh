@@ -24,6 +24,25 @@ test -x /usr/libexec/claude-seat/ashigaru-hook
 # seat-rejoin types /clear into the seat's own pane (a2168).
 test -x /usr/libexec/claude-seat/seat-rejoin
 tmux -V > /dev/null
+# Against the image's real tmux: seat-rejoin reads an idle Claude Code input box and types /clear into it.
+t=$(mktemp -d)
+mkdir -p "$t/.claude" "$t/run/ashigaru"
+echo '{"turn": "idle"}' > "$t/.claude/seat-state.json"
+rule=$(printf '─%.0s' $(seq 40))
+printf '%s\n❯ \n%s\n' "$rule" "$rule" > "$t/screen"
+printf '#!/bin/sh\ncat "$1"\nstty -echo\nexec cat > "$2"\n' > "$t/show"
+chmod +x "$t/show"
+tmux -S "$t/sock" -f /dev/null new-session -d -x 200 -y 50 "$t/show" "$t/screen" "$t/got"
+sleep 1
+# Nothing registers a session here, so the try is typed and then fails on the Desk's side.
+said=$(echo '{}' | HOME=$t XDG_RUNTIME_DIR=$t/run TMUX=$t/sock,0,0 SEAT_REJOIN_VERIFY_SECONDS=1 \
+  TMUX_PANE=$(tmux -S "$t/sock" list-panes -F '#{pane_id}') /usr/libexec/claude-seat/seat-rejoin 2>&1 || true)
+[[ $said == *"registered no new session"* ]]
+test "$(cat "$t/got")" = /clear
+tmux -S "$t/sock" kill-server
+rm -rf "$t"
+# ashigaru-hook matches the CLI's stale notice by its first words: a CLI whose wording moved fails here.
+python3 -c 'from ashigaru.cli.hooks import _stale; assert _stale("x").startswith("Ashigaru Desk: this session is stale")'
 # The Stop hook re-arms ashigaru-hook next under flock (a2118).
 flock --version > /dev/null
 # The old names resolve for one release (#41); the old seat hooks do not ship.

@@ -44,13 +44,16 @@ send-keys)
   if [ -n "${SEND_FAILS:-}" ]; then echo "no server running" >&2; exit 1; fi
   case "$*" in *Enter)
     [ -z "${REGISTER:-}" ] || echo new-session > "$STATE/latest-session"
-    [ "${REGISTER:-}" != yes ] || : > "$STATE/registered-new-session" ;;
+    [ "${REGISTER:-}" != yes ] || : > "$STATE/registered-new-session"
+    [ -z "${BLOCK_RECORD:-}" ] || mkdir "$STATE/rejoin.tmp" ;;
   esac ;;
 esac
 """
 
 
-class SeatRejoinTest(unittest.TestCase):
+class Fixture(unittest.TestCase):
+    """A seat in a stand-in tmux pane, its seat-state and the hooks' tmpfs; no tests of its own."""
+
     def setUp(self) -> None:
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -107,6 +110,8 @@ class SeatRejoinTest(unittest.TestCase):
         self.assertIn(why, result.stderr)
         self.assertEqual(self.typed(), [])
 
+
+class SeatRejoinTest(Fixture):
     def test_an_idle_seat_types_clear_and_waits_for_the_desk(self) -> None:
         result = self.rejoin()
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -121,10 +126,26 @@ class SeatRejoinTest(unittest.TestCase):
         self.assertEqual(len(self.typed()), 2)
         self.assertEqual(self.record()["failures"], 1)
 
-    def test_a_send_keys_failure_is_a_failure(self) -> None:
+    def test_a_send_keys_failure_is_a_failure_and_no_try(self) -> None:
         result = self.rejoin(SEND_FAILS="1")
         self.assertEqual(result.returncode, 1)
         self.assertIn("tmux send-keys failed: no server running", result.stderr)
+        # Nothing was typed, so the session may be tried again at once.
+        self.assertEqual(self.record(), {})
+        self.assertEqual(self.rejoin().returncode, 0)
+
+    def test_a_record_that_cannot_be_written_types_nothing(self) -> None:
+        (self.state / "rejoin.tmp").mkdir()
+        result = self.rejoin()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("cannot record the attempt", result.stderr)
+        self.assertEqual(self.typed(), [])
+
+    def test_a_backoff_that_cannot_be_reset_is_said(self) -> None:
+        # The stand-in tmux blocks the record's next write once Enter is typed.
+        result = self.rejoin(BLOCK_RECORD="1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("the backoff was not reset", result.stdout)
 
     def test_without_tmux_it_refuses(self) -> None:
         empty = self.root / "empty"
@@ -205,7 +226,7 @@ class SeatRejoinTest(unittest.TestCase):
         self.assertTrue(REJOIN.stat().st_mode & 0o111)
 
 
-class NextHookTest(SeatRejoinTest):
+class NextHookTest(Fixture):
     """ashigaru-hook next around seat-rejoin: the stale notice goes to the model unless the rejoin landed."""
 
     def setUp(self) -> None:
