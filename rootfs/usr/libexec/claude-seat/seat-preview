@@ -4,6 +4,7 @@
   seat-preview 5000            forward this seat's localhost:5000 to the host
   seat-preview list            what this seat is forwarding, and where
   seat-preview stop [5000]     stop one forward, or all of them
+  seat-preview 5000 --wireguard   also reachable from the WireGuard network
 
 A seat's network is rootless Podman's own: the host cannot route to it, so a
 server a seat runs is invisible to the person sitting at the host. The seat
@@ -20,6 +21,13 @@ previewing 5000 is localhost:5050 on dolza. Those are the only ports the
 host's sshd lets the seat's key listen on (seat-ssh grant in crunchtools/josui
 writes them as permitlisten), and only on the seat's own desktop.
 
+--wireguard also opens the preview to the WireGuard network, so a phone on
+it can try the app: a small relay runs on the host, over the same ssh, bound
+to the host's wg0 address (10.44.0.20:5050 for Max 1) and forwarding to the
+tunnel's loopback end. It reads its stdin and exits when ssh goes away, so it
+never outlives the preview. wg0 is in the host's trusted firewall zone; no
+other interface is touched.
+
 The tunnel runs detached under a small supervisor that reconnects when ssh
 drops, until ``seat-preview stop``. State is one JSON file per port in
 ~/.cache/seat-preview.
@@ -28,6 +36,7 @@ drops, until ``seat-preview stop``. State is one JSON file per port in
 from __future__ import annotations
 
 import argparse
+import base64
 import json
 import os
 import re
@@ -44,6 +53,34 @@ BLOCK = 10
 MODEL_OFFSET = {"vertex": 0, "max": 4}
 RETRY_SECONDS = 3
 VERIFY_SECONDS = 15
+WG_INTERFACE = "wg0"
+# The host side of --wireguard: listen on argv[1]:argv[2], forward each
+# connection to 127.0.0.1:argv[2] (the tunnel), and exit when stdin closes.
+RELAY = """
+import asyncio, sys, threading, os
+LISTEN, PORT = sys.argv[1], int(sys.argv[2])
+threading.Thread(target=lambda: (sys.stdin.read(), os._exit(0)), daemon=True).start()
+async def pipe(reader, writer):
+    try:
+        while data := await reader.read(65536):
+            writer.write(data)
+            await writer.drain()
+    except ConnectionError:
+        pass
+    finally:
+        writer.close()
+async def handle(client_r, client_w):
+    try:
+        up_r, up_w = await asyncio.open_connection("127.0.0.1", PORT)
+    except OSError:
+        client_w.close()
+        return
+    await asyncio.gather(pipe(client_r, up_w), pipe(up_r, client_w))
+async def main():
+    async with await asyncio.start_server(handle, LISTEN, PORT) as server:
+        await server.serve_forever()
+asyncio.run(main())
+"""
 SSH_OPTIONS = [
     "-N",
     "-o", "BatchMode=yes",
@@ -108,9 +145,25 @@ def load_states() -> list[dict]:
     return states
 
 
-def remote_status(host: str, port: int) -> str:
-    """The HTTP status the host gets from its end of the tunnel, or "" if none."""
-    probe = f"curl -s -o /dev/null -m 3 -w '%{{http_code}}' http://127.0.0.1:{port}/ || true"
+def wireguard_address(host: str) -> str:
+    """The host's IPv4 address on wg0, or "" if it has none."""
+    result = subprocess.run(
+        ["ssh", "-o", "BatchMode=yes", host, f"ip -4 -o addr show {WG_INTERFACE}"],
+        capture_output=True, text=True, timeout=20, check=False,
+    )  # fmt: skip
+    match = re.search(r"inet (\d+\.\d+\.\d+\.\d+)/", result.stdout)
+    return match.group(1) if match else ""
+
+
+def relay_command(address: str, port: int) -> str:
+    """The remote command that runs RELAY on the host (base64, so no quoting survives)."""
+    code = base64.b64encode(RELAY.encode()).decode()
+    return f'python3 -c "$(echo {code} | base64 -d)" {address} {port}'
+
+
+def remote_status(host: str, port: int, address: str = "127.0.0.1") -> str:
+    """The HTTP status the host gets from ``address``:``port``, or "" if none."""
+    probe = f"curl -s -o /dev/null -m 3 -w '%{{http_code}}' http://{address}:{port}/ || true"
     result = subprocess.run(
         ["ssh", "-o", "BatchMode=yes", host, probe], capture_output=True, text=True, timeout=20, check=False
     )
@@ -118,33 +171,35 @@ def remote_status(host: str, port: int) -> str:
     return "" if status in ("", "000") else status
 
 
-def supervise(port: int, host: str, remote: int) -> None:
-    """Keep the tunnel up until signalled: reconnect whenever ssh exits."""
-    child: list[subprocess.Popen] = []
+def supervise(port: int, host: str, remote: int, wg_address: str) -> None:
+    """Keep the tunnel (and the WireGuard relay, if asked) up until signalled:
+    restart each ssh whenever it exits."""
+    commands = [["ssh", *SSH_OPTIONS, "-R", f"127.0.0.1:{remote}:127.0.0.1:{port}", host]]
+    if wg_address:
+        # No -N: this ssh runs the relay, whose stdin is ours, so it ends with us.
+        commands.append(["ssh", "-o", "BatchMode=yes", host, relay_command(wg_address, remote)])
+    children: list[subprocess.Popen | None] = [None] * len(commands)
 
     def stop(_signum, _frame):
-        for proc in child:
-            proc.terminate()
+        for proc in children:
+            if proc:
+                proc.terminate()
         sys.exit(0)
 
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
     log = (STATE_DIR / f"{port}.log").open("a")
     while True:
-        log.write(f"{time.strftime('%F %T')} ssh -R 127.0.0.1:{remote}:127.0.0.1:{port} {host}\n")
-        log.flush()
-        proc = subprocess.Popen(
-            ["ssh", *SSH_OPTIONS, "-R", f"127.0.0.1:{remote}:127.0.0.1:{port}", host],
-            stdin=subprocess.DEVNULL,
-            stdout=log,
-            stderr=log,
-        )
-        child[:] = [proc]
-        proc.wait()
+        for n, command in enumerate(commands):
+            proc = children[n]
+            if proc is None or proc.poll() is not None:
+                log.write(f"{time.strftime('%F %T')} start {'relay on ' + wg_address if n else 'tunnel'}\n")
+                log.flush()
+                children[n] = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=log, stderr=log)
         time.sleep(RETRY_SECONDS)
 
 
-def start(port: int) -> int:
+def start(port: int, wireguard: bool = False) -> int:
     name = os.environ.get("JOSUI_NAME", "")
     host = seat_host(name)
     slot = seat_slot(name)
@@ -158,20 +213,27 @@ def start(port: int) -> int:
         if state["port"] == port:
             print(f"Already forwarding: http://localhost:{state['remote']} on {state['host']}")
             return 0
+    wg_address = wireguard_address(host) if wireguard else ""
+    if wireguard and not wg_address:
+        print(f"seat-preview: {host} has no {WG_INTERFACE} address", file=sys.stderr)
+        return 1
     STATE_DIR.mkdir(parents=True, exist_ok=True)
     proc = subprocess.Popen(
-        [sys.executable, os.path.realpath(__file__), "_supervise", str(port), host, str(remote)],
+        [sys.executable, os.path.realpath(__file__), "_supervise", str(port), host, str(remote), wg_address],
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
         start_new_session=True,
     )
-    state_path(port).write_text(json.dumps({"port": port, "host": host, "remote": remote, "pid": proc.pid}))
+    state = {"port": port, "host": host, "remote": remote, "pid": proc.pid, "wireguard": wg_address}
+    state_path(port).write_text(json.dumps(state))
     deadline = time.monotonic() + VERIFY_SECONDS
     while time.monotonic() < deadline:
-        status = remote_status(host, remote)
+        status = remote_status(host, remote, wg_address or "127.0.0.1")
         if status:
             print(f"On {host}, open http://localhost:{remote}  (HTTP {status} through the tunnel)")
+            if wg_address:
+                print(f"On WireGuard (a phone), open http://{wg_address}:{remote}")
             return 0
         time.sleep(1)
     stop([port])
@@ -194,17 +256,19 @@ def list_forwards() -> int:
     if not states:
         print("No previews running.")
     for state in states:
-        print(f"localhost:{state['port']}  ->  http://localhost:{state['remote']} on {state['host']}")
+        wg = f", http://{state['wireguard']}:{state['remote']} on WireGuard" if state.get("wireguard") else ""
+        print(f"localhost:{state['port']}  ->  http://localhost:{state['remote']} on {state['host']}{wg}")
     return 0
 
 
 def main(argv: list[str]) -> int:
     if argv[:1] == ["_supervise"]:
-        supervise(int(argv[1]), argv[2], int(argv[3]))
+        supervise(int(argv[1]), argv[2], int(argv[3]), argv[4] if len(argv) > 4 else "")
         return 0
     parser = argparse.ArgumentParser(prog="seat-preview", description=__doc__.split("\n\n")[0])
     parser.add_argument("command", help="a port to forward, or list, or stop")
     parser.add_argument("ports", nargs="*", type=int, help="for stop: the ports (default all)")
+    parser.add_argument("--wireguard", action="store_true", help="also serve it on the host's WireGuard address")
     args = parser.parse_args(argv)
     if args.command == "list":
         return list_forwards()
@@ -212,7 +276,7 @@ def main(argv: list[str]) -> int:
         return stop(args.ports)
     if not args.command.isdigit():
         parser.error("give a port number, list or stop")
-    return start(int(args.command))
+    return start(int(args.command), args.wireguard)
 
 
 if __name__ == "__main__":

@@ -6,13 +6,17 @@ crunchtools/josui, or sshd refuses the forward.
 
 from __future__ import annotations
 
+import base64
 import importlib.machinery
 import importlib.util
 import os
 import socket
 import subprocess
+import sys
 import tempfile
+import time
 import unittest
+import urllib.request
 from pathlib import Path
 
 TOOL = Path(__file__).resolve().parent.parent / "rootfs/usr/libexec/claude-seat/seat-preview"
@@ -52,6 +56,50 @@ class SlotsTest(unittest.TestCase):
     def test_host_is_the_first_word_of_the_seat_name(self) -> None:
         self.assertEqual(self.sp.seat_host("Dolza 1 - Max"), "dolza")
         self.assertEqual(self.sp.seat_host("Breetai 2 - Vertex"), "breetai")
+
+
+class WireguardTest(unittest.TestCase):
+    def test_relay_command_carries_the_relay_and_its_arguments(self) -> None:
+        sp = load()
+        command = sp.relay_command("10.44.0.20", 5050)
+        code = command.split("echo ")[1].split(" |")[0]
+        self.assertEqual(base64.b64decode(code).decode(), sp.RELAY)
+        self.assertTrue(command.endswith(" 10.44.0.20 5050"))
+
+    def test_relay_forwards_and_exits_when_stdin_closes(self) -> None:
+        sp = load()
+        with socket.create_server(("127.0.0.1", 0)) as upstream:
+            port = upstream.getsockname()[1]
+            upstream.close()
+        # The relay listens on one address and forwards to 127.0.0.1 on the same
+        # port, so give it 127.0.0.2 to listen on and a tiny server on 127.0.0.1.
+        serve = (
+            "import http.server as h; "
+            f"h.HTTPServer(('127.0.0.1', {port}), h.SimpleHTTPRequestHandler).serve_forever()"
+        )
+        server = subprocess.Popen(
+            [sys.executable, "-c", serve], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+        )
+        relay = subprocess.Popen(
+            [sys.executable, "-c", sp.RELAY, "127.0.0.2", str(port)], stdin=subprocess.PIPE
+        )
+        try:
+            deadline = time.monotonic() + 10
+            while True:
+                try:
+                    with urllib.request.urlopen(f"http://127.0.0.2:{port}/", timeout=2) as response:
+                        self.assertEqual(response.status, 200)
+                        break
+                except OSError:
+                    if time.monotonic() > deadline:
+                        raise
+                    time.sleep(0.2)
+            relay.stdin.close()
+            self.assertEqual(relay.wait(timeout=10), 0)
+        finally:
+            relay.kill()
+            server.kill()
+            server.wait()
 
 
 class CliTest(unittest.TestCase):
