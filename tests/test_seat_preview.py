@@ -1,0 +1,92 @@
+"""seat-preview: a seat's dev server on its desktop's localhost, through ssh -R.
+
+The port arithmetic must match the permitlisten ports seat-ssh grant writes in
+crunchtools/josui, or sshd refuses the forward.
+"""
+
+from __future__ import annotations
+
+import importlib.machinery
+import importlib.util
+import os
+import socket
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+TOOL = Path(__file__).resolve().parent.parent / "rootfs/usr/libexec/claude-seat/seat-preview"
+
+
+def load():
+    loader = importlib.machinery.SourceFileLoader("seat_preview", str(TOOL))
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader("seat_preview", loader))
+    loader.exec_module(module)
+    return module
+
+
+class SlotsTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.sp = load()
+
+    def test_seat_names_map_to_seat_ssh_slots(self) -> None:
+        cases = {
+            "Dolza 1 - Max": 5,
+            "Dolza 4 - Max": 8,
+            "Vertex 1": 1,
+            "Dolza 3 - Vertex": 3,
+            "Breetai 2 - Max": 6,
+        }
+        for name, slot in cases.items():
+            with self.subTest(name=name):
+                self.assertEqual(self.sp.seat_slot(name), slot)
+        self.assertIsNone(self.sp.seat_slot("Josui Prime"))
+
+    def test_ports_stay_in_the_seats_block(self) -> None:
+        self.assertEqual(self.sp.remote_port(5000, 5), 5050)
+        self.assertEqual(self.sp.remote_port(8083, 1), 5013)
+        for slot in range(1, 9):
+            ports = {self.sp.remote_port(p, slot) for p in range(5000, 5100)}
+            self.assertEqual(ports, set(range(5000 + 10 * slot, 5010 + 10 * slot)))
+
+    def test_host_is_the_first_word_of_the_seat_name(self) -> None:
+        self.assertEqual(self.sp.seat_host("Dolza 1 - Max"), "dolza")
+        self.assertEqual(self.sp.seat_host("Breetai 2 - Vertex"), "breetai")
+
+
+class CliTest(unittest.TestCase):
+    def run_tool(self, *args: str) -> subprocess.CompletedProcess:
+        env = {**os.environ, "HOME": self.home, "JOSUI_NAME": "Dolza 1 - Max"}
+        return subprocess.run(
+            [str(TOOL), *args], env=env, capture_output=True, text=True, check=False, timeout=30
+        )
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.home = self.tmp.name
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def test_refuses_a_port_nothing_listens_on(self) -> None:
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            free = sock.getsockname()[1]
+        result = self.run_tool(str(free))
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("nothing is listening", result.stderr)
+
+    def test_list_and_stop_with_nothing_running(self) -> None:
+        self.assertIn("No previews running", self.run_tool("list").stdout)
+        self.assertEqual(self.run_tool("stop").returncode, 0)
+
+    def test_stale_state_is_cleared(self) -> None:
+        state = Path(self.home) / ".cache/seat-preview"
+        state.mkdir(parents=True)
+        (state / "5000.json").write_text('{"port": 5000, "host": "dolza", "remote": 5050, "pid": 999999}')
+        self.assertIn("No previews running", self.run_tool("list").stdout)
+        self.assertFalse((state / "5000.json").exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -189,7 +189,9 @@ RUN chmod 0755 /usr/local/bin/claude-entrypoint /usr/local/bin/claude-worker \
         /usr/local/bin/claude-skills-sync \
         /usr/libexec/claude-seat/seat-state /usr/libexec/claude-seat/ashigaru-hook \
         /usr/libexec/claude-seat/seat-rejoin \
-        /usr/libexec/claude-seat/ssh-connect-proxy && \
+        /usr/libexec/claude-seat/ssh-connect-proxy \
+        /usr/libexec/claude-seat/seat-preview && \
+    ln -s /usr/libexec/claude-seat/seat-preview /usr/local/bin/seat-preview && \
     bash -n /usr/local/bin/claude-entrypoint
 
 # The names this image had as `developer`, kept as links for one release

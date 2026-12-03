@@ -1,0 +1,219 @@
+#!/usr/bin/env python3
+"""Show a seat's dev server on its host's localhost, for a person to try (vibe dev).
+
+  seat-preview 5000            forward this seat's localhost:5000 to the host
+  seat-preview list            what this seat is forwarding, and where
+  seat-preview stop [5000]     stop one forward, or all of them
+
+A seat's network is rootless Podman's own: the host cannot route to it, so a
+server a seat runs is invisible to the person sitting at the host. The seat
+can ssh to its host as that person, though, so this opens a reverse tunnel
+(``ssh -R``) and the host's 127.0.0.1:<remote> reaches the seat's
+127.0.0.1:<port>. It binds the host's loopback only: nothing is exposed to the
+LAN, and a browser treats localhost as a secure context (service workers,
+crypto.randomUUID, clipboard).
+
+Each seat gets its own ten host ports, so two seats previewing the same app
+never collide: seat slot S (Vertex N is N, Max N is N + 4, from JOSUI_NAME)
+owns 5000 + 10*S to + 9, and port P maps to the block's P % 10. "Dolza 1 - Max"
+previewing 5000 is localhost:5050 on dolza. Those are the only ports the
+host's sshd lets the seat's key listen on (seat-ssh grant in crunchtools/josui
+writes them as permitlisten), and only on the seat's own desktop.
+
+The tunnel runs detached under a small supervisor that reconnects when ssh
+drops, until ``seat-preview stop``. State is one JSON file per port in
+~/.cache/seat-preview.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import signal
+import socket
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+STATE_DIR = Path.home() / ".cache" / "seat-preview"
+BASE_PORT = 5000
+BLOCK = 10
+MODEL_OFFSET = {"vertex": 0, "max": 4}
+RETRY_SECONDS = 3
+VERIFY_SECONDS = 15
+SSH_OPTIONS = [
+    "-N",
+    "-o", "BatchMode=yes",
+    "-o", "ExitOnForwardFailure=yes",
+    "-o", "ServerAliveInterval=15",
+    "-o", "ServerAliveCountMax=3",
+]  # fmt: skip
+
+
+def seat_slot(name: str) -> int | None:
+    """The seat's slot from a name like "Dolza 1 - Max" or "Vertex 3"; None if unknown."""
+    number = re.search(r"\b(\d+)\b", name)
+    model = next((m for m in MODEL_OFFSET if re.search(rf"\b{m}\b", name, re.I)), None)
+    if not number or model is None:
+        return None
+    return int(number.group(1)) + MODEL_OFFSET[model]
+
+
+def remote_port(local: int, slot: int) -> int:
+    return BASE_PORT + BLOCK * slot + local % BLOCK
+
+
+def seat_host(name: str) -> str:
+    """The host the seat runs on: the first word of JOSUI_NAME, an alias in ~/.ssh/config."""
+    host = (name.split() or [""])[0].lower()
+    if not host:
+        raise SystemExit("seat-preview: JOSUI_NAME is not set; cannot tell which host this seat is on")
+    return host
+
+
+def listening(port: int) -> bool:
+    with socket.socket() as sock:
+        sock.settimeout(1)
+        return sock.connect_ex(("127.0.0.1", port)) == 0
+
+
+def state_path(port: int) -> Path:
+    return STATE_DIR / f"{port}.json"
+
+
+def alive(state: dict) -> bool:
+    """True if the supervisor recorded in ``state`` is still this tool's process."""
+    try:
+        cmdline = Path(f"/proc/{state['pid']}/cmdline").read_bytes().split(b"\0")
+    except (OSError, KeyError):
+        return False
+    return b"_supervise" in cmdline and str(state["port"]).encode() in cmdline
+
+
+def load_states() -> list[dict]:
+    states = []
+    for path in sorted(STATE_DIR.glob("*.json")):
+        try:
+            state = json.loads(path.read_text())
+        except (OSError, json.JSONDecodeError):
+            path.unlink(missing_ok=True)
+            continue
+        if alive(state):
+            states.append(state)
+        else:
+            path.unlink(missing_ok=True)  # left by a seat restart
+    return states
+
+
+def remote_status(host: str, port: int) -> str:
+    """The HTTP status the host gets from its end of the tunnel, or "" if none."""
+    probe = f"curl -s -o /dev/null -m 3 -w '%{{http_code}}' http://127.0.0.1:{port}/ || true"
+    result = subprocess.run(
+        ["ssh", "-o", "BatchMode=yes", host, probe], capture_output=True, text=True, timeout=20, check=False
+    )
+    status = result.stdout.strip()
+    return "" if status in ("", "000") else status
+
+
+def supervise(port: int, host: str, remote: int) -> None:
+    """Keep the tunnel up until signalled: reconnect whenever ssh exits."""
+    child: list[subprocess.Popen] = []
+
+    def stop(_signum, _frame):
+        for proc in child:
+            proc.terminate()
+        sys.exit(0)
+
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGINT, stop)
+    log = (STATE_DIR / f"{port}.log").open("a")
+    while True:
+        log.write(f"{time.strftime('%F %T')} ssh -R 127.0.0.1:{remote}:127.0.0.1:{port} {host}\n")
+        log.flush()
+        proc = subprocess.Popen(
+            ["ssh", *SSH_OPTIONS, "-R", f"127.0.0.1:{remote}:127.0.0.1:{port}", host],
+            stdin=subprocess.DEVNULL,
+            stdout=log,
+            stderr=log,
+        )
+        child[:] = [proc]
+        proc.wait()
+        time.sleep(RETRY_SECONDS)
+
+
+def start(port: int) -> int:
+    name = os.environ.get("JOSUI_NAME", "")
+    host = seat_host(name)
+    slot = seat_slot(name)
+    if slot is None:
+        raise SystemExit(f"seat-preview: no seat slot in JOSUI_NAME {name!r}")
+    remote = remote_port(port, slot)
+    if not listening(port):
+        print(f"seat-preview: nothing is listening on localhost:{port} yet; start the server first", file=sys.stderr)
+        return 1
+    for state in load_states():
+        if state["port"] == port:
+            print(f"Already forwarding: http://localhost:{state['remote']} on {state['host']}")
+            return 0
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    proc = subprocess.Popen(
+        [sys.executable, os.path.realpath(__file__), "_supervise", str(port), host, str(remote)],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+    state_path(port).write_text(json.dumps({"port": port, "host": host, "remote": remote, "pid": proc.pid}))
+    deadline = time.monotonic() + VERIFY_SECONDS
+    while time.monotonic() < deadline:
+        status = remote_status(host, remote)
+        if status:
+            print(f"On {host}, open http://localhost:{remote}  (HTTP {status} through the tunnel)")
+            return 0
+        time.sleep(1)
+    stop([port])
+    log = STATE_DIR / f"{port}.log"
+    print(f"seat-preview: the tunnel did not come up within {VERIFY_SECONDS}s; see {log}", file=sys.stderr)
+    return 1
+
+
+def stop(ports: list[int]) -> int:
+    for state in load_states():
+        if not ports or state["port"] in ports:
+            os.kill(state["pid"], signal.SIGTERM)
+            state_path(state["port"]).unlink(missing_ok=True)
+            print(f"Stopped localhost:{state['port']} -> {state['host']}:{state['remote']}")
+    return 0
+
+
+def list_forwards() -> int:
+    states = load_states()
+    if not states:
+        print("No previews running.")
+    for state in states:
+        print(f"localhost:{state['port']}  ->  http://localhost:{state['remote']} on {state['host']}")
+    return 0
+
+
+def main(argv: list[str]) -> int:
+    if argv[:1] == ["_supervise"]:
+        supervise(int(argv[1]), argv[2], int(argv[3]))
+        return 0
+    parser = argparse.ArgumentParser(prog="seat-preview", description=__doc__.split("\n\n")[0])
+    parser.add_argument("command", help="a port to forward, or list, or stop")
+    parser.add_argument("ports", nargs="*", type=int, help="for stop: the ports (default all)")
+    args = parser.parse_args(argv)
+    if args.command == "list":
+        return list_forwards()
+    if args.command == "stop":
+        return stop(args.ports)
+    if not args.command.isdigit():
+        parser.error("give a port number, list or stop")
+    return start(int(args.command))
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
