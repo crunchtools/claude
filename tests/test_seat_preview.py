@@ -88,5 +88,14 @@ class CliTest(unittest.TestCase):
         self.assertFalse((state / "5000.json").exists())
 
 
+class ImageTest(unittest.TestCase):
+    def test_the_image_makes_it_executable_and_puts_it_on_path(self) -> None:
+        containerfile = (TOOL.parents[4] / "Containerfile").read_text()
+        self.assertIn("/usr/libexec/claude-seat/seat-preview && \\", containerfile)
+        self.assertIn(
+            "ln -s /usr/libexec/claude-seat/seat-preview /usr/local/bin/seat-preview", containerfile
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

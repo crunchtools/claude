@@ -7,6 +7,7 @@ listener does: 200 then a byte relay, or 403 with X-Trentina-Reason.
 from __future__ import annotations
 
 import os
+import re
 import socket
 import subprocess
 import threading
@@ -99,7 +100,9 @@ class SshConnectProxyTest(unittest.TestCase):
 
     def test_the_image_makes_the_helper_executable(self) -> None:
         containerfile = (ROOTFS.parent / "Containerfile").read_text()
-        self.assertIn("/usr/libexec/claude-seat/ssh-connect-proxy && \\", containerfile)
+        chmod = re.search(r"RUN chmod 0755 (.*?) && \\\n", containerfile, re.S)
+        self.assertIsNotNone(chmod)
+        self.assertIn("/usr/libexec/claude-seat/ssh-connect-proxy", chmod.group(1))
 
 
 if __name__ == "__main__":
