@@ -94,6 +94,7 @@ class WireguardTest(unittest.TestCase):
                     if time.monotonic() > deadline:
                         raise
                     time.sleep(0.2)
+            assert relay.stdin is not None
             relay.stdin.close()
             self.assertEqual(relay.wait(timeout=10), 0)
         finally:
@@ -115,6 +116,11 @@ class CliTest(unittest.TestCase):
 
     def tearDown(self) -> None:
         self.tmp.cleanup()
+
+    def test_refuses_a_port_out_of_range(self) -> None:
+        result = self.run_tool("70000")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("1 to 65535", result.stderr)
 
     def test_refuses_a_port_nothing_listens_on(self) -> None:
         with socket.socket() as sock:

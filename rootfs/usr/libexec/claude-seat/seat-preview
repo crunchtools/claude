@@ -53,6 +53,8 @@ BLOCK = 10
 MODEL_OFFSET = {"vertex": 0, "max": 4}
 RETRY_SECONDS = 3
 VERIFY_SECONDS = 15
+SSH_FAILED = 255  # ssh's own exit status for a connection or auth failure
+MAX_PORT = 65535
 WG_INTERFACE = "wg0"
 # The host side of --wireguard: listen on argv[1]:argv[2], forward each
 # connection to 127.0.0.1:argv[2] (the tunnel), and exit when stdin closes.
@@ -145,12 +147,26 @@ def load_states() -> list[dict]:
     return states
 
 
+def on_host(host: str, command: str) -> subprocess.CompletedProcess:
+    """Run ``command`` on the host over ssh. Raises HostError if ssh itself fails."""
+    try:
+        result = subprocess.run(
+            ["ssh", "-o", "BatchMode=yes", host, command], capture_output=True, text=True, timeout=20, check=False
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise HostError(f"ssh to {host} timed out") from exc
+    if result.returncode == SSH_FAILED:
+        raise HostError(f"ssh to {host} failed: {result.stderr.strip()}")
+    return result
+
+
+class HostError(Exception):
+    """ssh to the host failed (unreachable, refused, timed out)."""
+
+
 def wireguard_address(host: str) -> str:
-    """The host's IPv4 address on wg0, or "" if it has none."""
-    result = subprocess.run(
-        ["ssh", "-o", "BatchMode=yes", host, f"ip -4 -o addr show {WG_INTERFACE}"],
-        capture_output=True, text=True, timeout=20, check=False,
-    )  # fmt: skip
+    """The host's IPv4 address on wg0, or "" if it has none. Raises HostError."""
+    result = on_host(host, f"ip -4 -o addr show {WG_INTERFACE}")
     match = re.search(r"inet (\d+\.\d+\.\d+\.\d+)/", result.stdout)
     return match.group(1) if match else ""
 
@@ -164,10 +180,10 @@ def relay_command(address: str, port: int) -> str:
 def remote_status(host: str, port: int, address: str = "127.0.0.1") -> str:
     """The HTTP status the host gets from ``address``:``port``, or "" if none."""
     probe = f"curl -s -o /dev/null -m 3 -w '%{{http_code}}' http://{address}:{port}/ || true"
-    result = subprocess.run(
-        ["ssh", "-o", "BatchMode=yes", host, probe], capture_output=True, text=True, timeout=20, check=False
-    )
-    status = result.stdout.strip()
+    try:
+        status = on_host(host, probe).stdout.strip()
+    except HostError:
+        return ""
     return "" if status in ("", "000") else status
 
 
@@ -213,7 +229,11 @@ def start(port: int, wireguard: bool = False) -> int:
         if state["port"] == port:
             print(f"Already forwarding: http://localhost:{state['remote']} on {state['host']}")
             return 0
-    wg_address = wireguard_address(host) if wireguard else ""
+    try:
+        wg_address = wireguard_address(host) if wireguard else ""
+    except HostError as exc:
+        print(f"seat-preview: {exc}", file=sys.stderr)
+        return 1
     if wireguard and not wg_address:
         print(f"seat-preview: {host} has no {WG_INTERFACE} address", file=sys.stderr)
         return 1
@@ -274,8 +294,8 @@ def main(argv: list[str]) -> int:
         return list_forwards()
     if args.command == "stop":
         return stop(args.ports)
-    if not args.command.isdigit():
-        parser.error("give a port number, list or stop")
+    if not args.command.isdigit() or not 1 <= int(args.command) <= MAX_PORT:
+        parser.error(f"give a port number from 1 to {MAX_PORT}, list or stop")
     return start(int(args.command), args.wireguard)
 
 
