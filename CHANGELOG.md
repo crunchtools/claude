@@ -10,6 +10,12 @@ All notable changes to this project are documented here. The format follows
 
 - ci.yml's `gate` job gains `id-token: write`, so sdlc's scott-rules check can ask the Ashigaru Desk whether Scott approved a fenced rule change (a2271).
 
+### Fixed
+
+- The scroll wheel scrolls the seat's tmux history again instead of paging through Claude
+  Code's prompt history: `/etc/tmux.conf` turns tmux mouse handling on. Shift+drag still
+  selects text in the terminal.
+
 ## [1.28.1] - 2026-12-02
 
 ### Fixed
