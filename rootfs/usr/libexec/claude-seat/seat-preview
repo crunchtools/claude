@@ -58,9 +58,15 @@ MAX_PORT = 65535
 WG_INTERFACE = "wg0"
 # The host side of --wireguard: listen on argv[1]:argv[2], forward each
 # connection to 127.0.0.1:argv[2] (the tunnel), and exit when stdin closes.
+# It clamps its own TCP segment size (TCP_MAXSEG), the per-socket form of an
+# MSS clamp, which needs no root on the host.
 RELAY = """
-import asyncio, sys, threading, os
+import asyncio, os, socket, sys, threading
 LISTEN, PORT = sys.argv[1], int(sys.argv[2])
+# Segments small enough for WireGuard over a mobile network, whose path MTU is
+# often below what wg0's 1420 implies: full-size segments vanish there and a
+# phone sees only a blank page while the rest sits unacknowledged.
+MSS = 1160
 threading.Thread(target=lambda: (sys.stdin.read(), os._exit(0)), daemon=True).start()
 async def pipe(reader, writer):
     try:
@@ -79,7 +85,11 @@ async def handle(client_r, client_w):
         return
     await asyncio.gather(pipe(client_r, up_w), pipe(up_r, client_w))
 async def main():
-    async with await asyncio.start_server(handle, LISTEN, PORT) as server:
+    sock = socket.socket()
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_MAXSEG, MSS)
+    sock.bind((LISTEN, PORT))
+    async with await asyncio.start_server(handle, sock=sock) as server:
         await server.serve_forever()
 asyncio.run(main())
 """
