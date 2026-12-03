@@ -101,7 +101,7 @@ class SshConnectProxyTest(unittest.TestCase):
     def test_the_image_makes_the_helper_executable(self) -> None:
         containerfile = (ROOTFS.parent / "Containerfile").read_text()
         chmod = re.search(r"RUN chmod 0755 (.*?) && \\\n", containerfile, re.S)
-        self.assertIsNotNone(chmod)
+        assert chmod is not None, "no RUN chmod 0755 in the Containerfile"
         self.assertIn("/usr/libexec/claude-seat/ssh-connect-proxy", chmod.group(1))
 
 
