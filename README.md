@@ -182,6 +182,34 @@ The root filesystem still stays `--read-only`, and UID 1000 maps to an
 unprivileged host range — never host root. With SELinux off for these
 containers, that UID map is the file-access control.
 
+## Nested container networking
+
+The base image's `containers.conf` sets `netns="host"`, so a nested container
+shares the seat's network namespace. `podman run -p 127.0.0.1:8080:80` is
+dropped without a warning, and whatever the container listens on is bound on
+every seat address, the bridge address included (a2350). Who can reach that
+listener is decided by the seat's netns, not by podman:
+
+| Seat | Who reaches a nested listener |
+|------|-------------------------------|
+| Ashigaru seat (`seat.container.j2`) | the seat only. `seat-fence-load` loads `inet seat_fence` into the seat's own netns; its input chain accepts `lo` and established traffic and resets everything else, so neither the host, nor the gateway, nor a sibling seat on the bridge opens a connection to it |
+| legacy unit, no fence (josui `deploy/`) | anything on the seat's podman bridge, and the host through the bridge address. On Dolza, Prime and the workers share one pod netns, so a worker's nested listener is also on Prime's loopback |
+
+Without `/dev/net/tun` there is no better default to switch to: `private` and
+`pasta` fail with "Failed to set up tap device in namespace", slirp4netns is
+gone from podman 6, and `none` has no route to the gateway, which `uv sync`,
+`pip-audit` and Gatehouse need. A unit that passes `AddDevice=/dev/net/tun`
+turns it on: the entrypoint then writes
+`~/.config/containers/containers.conf.d/50-seat-netns.conf` with
+`netns = "private"`, every nested container gets its own netns through pasta,
+`-p 127.0.0.1:...` binds the seat's loopback only, and outbound traffic still
+leaves through the seat's sockets, so the fence still applies to it. A seat
+without the device gets no drop-in, and keeps `netns="host"`.
+
+Until then, bind nested listeners to `127.0.0.1` inside the container
+(`--network none` for one that needs no network at all; a pod shares its
+loopback between its containers).
+
 ## When no session appears
 
 Read the `--debug-file` in the audit volume first. Nothing else will tell you,

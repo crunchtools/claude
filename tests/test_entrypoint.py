@@ -177,6 +177,16 @@ class EntrypointTest(EntrypointCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue((self.home / ".local/share/containers/storage/tmp").is_dir())
 
+    def test_nested_containers_get_a_private_netns_when_there_is_a_tun_device(self) -> None:
+        conf = self.home / ".config/containers/containers.conf.d/50-seat-netns.conf"
+        # /dev/null stands in: it is a character device, as /dev/net/tun is.
+        result = self.run_entrypoint(env={**self.env, "JOSUI_TUN_DEVICE": "/dev/null"})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(conf.read_text(), '[containers]\nnetns = "private"\n')
+        result = self.run_entrypoint(env={**self.env, "JOSUI_TUN_DEVICE": str(self.root / "no-tun")})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(conf.exists())
+
     def test_podman_locks_are_renumbered_before_claude_starts(self) -> None:
         result = self.run_entrypoint()
         self.assertEqual(result.returncode, 0, result.stderr)

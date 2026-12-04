@@ -6,6 +6,17 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- A nested container gets its own network namespace when the seat has `/dev/net/tun` (a2350).
+  The base image's `containers.conf` sets `netns="host"`, so `podman run -p` was dropped without
+  a word and a nested listener answered on every seat address. The entrypoint now writes
+  `~/.config/containers/containers.conf.d/50-seat-netns.conf` (`netns = "private"`, which is
+  pasta) when the device is there and removes it when it is not, because pasta without the
+  device fails every nested run, gates included. Nothing changes until a seat's unit adds
+  `AddDevice=/dev/net/tun`; the README's "Nested container networking" says who can reach a
+  nested listener until then.
+
 ## [1.30.0] - 2026-12-04
 
 ### Changed
