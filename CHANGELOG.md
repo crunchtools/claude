@@ -16,6 +16,7 @@ All notable changes to this project are documented here. The format follows
   `--wireguard` also serves it on the host's wg0 address (Max 1: http://192.0.2.20:5050), so
   a phone on the WireGuard network can try it; the relay runs over the same ssh and ends
   with it.
+- Scott can press /cc or /clear on a seat's page on the Ashigaru Desk and watch its terminal there (a2316). Every worker seat now runs a small poller beside Claude Code that picks up those button presses, types them into the seat's pane and shows the pane while he watches. It needs the ashigaru package that ships `ashigaru pane` and does nothing, quietly, on a seat without it or without the Desk configured. `JOSUI_PANE=0` turns it off.
 
 ### Changed
 

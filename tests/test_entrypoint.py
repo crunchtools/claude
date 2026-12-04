@@ -1365,6 +1365,141 @@ class EntrypointTest(EntrypointCase):
         self.assertIn("podman exec -it <service> claude-supervisor attach --rw", result.stderr)
         self.assertNotIn("tmux attach -t dev", result.stderr)
 
+    # The Desk's pane poller runs beside a worker, aimed at its pane.
+    def pane_stub(self) -> dict[str, str]:
+        pane = self.root / "bin/ashigaru-pane-stub"
+        pane.write_text('#!/bin/bash\nenv > "$HOME/pane-env.tmp"\nmv "$HOME/pane-env.tmp" "$HOME/pane-env"\n')
+        pane.chmod(0o755)
+        return {"JOSUI_PANE_CMD": str(pane)}
+
+    def hold_until_pane_ran(self) -> None:
+        # Stand-ins that keep the seat up until the poller has started.
+        wait = 'for _ in $(seq 100); do [ -e "$HOME/pane-env" ] && break; sleep 0.1; done\n'
+        tmux = self.root / "bin/tmux"
+        tmux.write_text(
+            '#!/bin/bash\nprintf "%s\\n" "$*" >> "$HOME/tmux-args"\n'
+            '[ "$1" = has-session ] && [ ! -e "$HOME/pane-env" ] && exit 0\n'
+            '[ "$1" = has-session ] && exit 1\nexit 0\n'
+        )
+        tmux.chmod(0o755)
+        agent = self.root / "bin/claude-supervisor"
+        agent.write_text("#!/bin/bash\n" + wait + "exit 7\n")
+        agent.chmod(0o755)
+
+    def pane_env(self) -> dict[str, str]:
+        lines = (self.home / "pane-env").read_text().splitlines()
+        return dict(line.split("=", 1) for line in lines if "=" in line)
+
+    def test_a_worker_session_gets_the_pane_poller_aimed_at_dev(self) -> None:
+        self.hold_until_pane_ran()
+        env = {**self.env, **self.pane_stub(), "JOSUI_MODE": "worker", "JOSUI_NAME": "Vertex 1"}
+        result = self.run_entrypoint(env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        seen = self.pane_env()
+        self.assertEqual(seen["ASHIGARU_PANE_TARGET"], "=dev:0")
+        self.assertNotIn("ASHIGARU_PANE_SOCKET", seen)
+
+    def test_a_texted_worker_gets_the_pane_poller_aimed_at_claude_agent(self) -> None:
+        env = {
+            **self.session_env(),
+            **self.pane_stub(),
+            "JOSUI_MODE": "worker",
+            "JOSUI_NAME": "Josui Prime",
+            "ASHIGARU_PANE_SOCKET": "stale",
+        }
+        self.hold_until_pane_ran()
+        result = self.run_entrypoint(env=env)
+        self.assertEqual(result.returncode, 7, result.stderr)
+        seen = self.pane_env()
+        self.assertEqual(seen["ASHIGARU_PANE_SOCKET"], "claude-agent")
+        self.assertEqual(seen["ASHIGARU_PANE_TARGET"], "=claude-agent:0")
+
+    def restarts_after(self, status: int) -> list[str]:
+        """Run a worker whose poller exits with `status` until it has run three times; the pauses
+        the loop took between runs. Those pauses return at once; any other sleep is real."""
+        real = shutil.which("sleep") or "/bin/sleep"
+        nap = self.root / "bin/sleep"
+        nap.write_text(
+            f'#!/bin/bash\ncase "$1" in 10|60) echo "$1" >> "$HOME/pauses"; exit 0;; esac\nexec {real} "$@"\n'
+        )
+        nap.chmod(0o755)
+        pane = self.root / "bin/ashigaru-pane-stub"
+        pane.write_text(f'#!/bin/bash\necho run >> "$HOME/pane-runs"\nexit {status}\n')
+        pane.chmod(0o755)
+        tmux = self.root / "bin/tmux"
+        tmux.write_text(
+            '#!/bin/bash\n[ "$1" = has-session ] || exit 0\n'
+            '[ "$(grep -c run "$HOME/pane-runs" 2>/dev/null)" -ge 3 ] && exit 1\nexit 0\n'
+        )
+        tmux.chmod(0o755)
+        env = {**self.env, "JOSUI_PANE_CMD": str(pane), "JOSUI_MODE": "worker"}
+        self.assertEqual(self.run_entrypoint(env=env).returncode, 0)
+        self.assertGreaterEqual(len((self.home / "pane-runs").read_text().split()), 3)
+        return (self.home / "pauses").read_text().split()
+
+    def test_a_pane_poller_that_fails_is_started_again(self) -> None:
+        self.assertEqual(set(self.restarts_after(1)), {"10"})
+
+    def test_a_pane_poller_that_exits_cleanly_is_started_again_a_minute_later(self) -> None:
+        # An unconfigured seat, or an ashigaru without `pane`, exits 0: it is asked again, slowly.
+        self.assertEqual(set(self.restarts_after(0)), {"60"})
+
+    def gone(self, pid_file: str) -> bool:
+        """The process whose pid the file holds has ended, within a few seconds. A zombie has ended:
+        under a test runner that is pid 1 nothing reaps the orphans the entrypoint kills."""
+        stat = Path("/proc") / (self.home / pid_file).read_text().split()[0] / "stat"
+        for _ in range(50):
+            try:
+                if stat.read_text().rsplit(")", 1)[1].split()[0] == "Z":
+                    return True
+            except FileNotFoundError:
+                return True
+            time.sleep(0.1)
+        return False
+
+    def test_a_seat_that_stops_stops_its_running_pane_poller(self) -> None:
+        real = shutil.which("sleep") or "/bin/sleep"
+        pane = self.root / "bin/ashigaru-pane-stub"
+        pane.write_text(f'#!/bin/bash\necho $$ > "$HOME/poller-pid"\nexec {real} 300\n')
+        pane.chmod(0o755)
+        tmux = self.root / "bin/tmux"
+        tmux.write_text(
+            '#!/bin/bash\n[ "$1" = has-session ] || exit 0\n[ -e "$HOME/poller-pid" ] && exit 1\nexit 0\n'
+        )
+        tmux.chmod(0o755)
+        env = {**self.env, "JOSUI_PANE_CMD": str(pane), "JOSUI_MODE": "worker"}
+        self.assertEqual(self.run_entrypoint(env=env).returncode, 0)
+        self.assertTrue(self.gone("poller-pid"), "the poller outlived the seat")
+
+    def test_a_seat_that_stops_stops_the_pause_between_pollers(self) -> None:
+        real = shutil.which("sleep") or "/bin/sleep"
+        nap = self.root / "bin/sleep"
+        nap.write_text(f'#!/bin/bash\n[ "$1" = 10 ] && echo $$ > "$HOME/pause-pid"\nexec {real} "$@"\n')
+        nap.chmod(0o755)
+        pane = self.root / "bin/ashigaru-pane-stub"
+        pane.write_text("#!/bin/bash\nexit 1\n")
+        pane.chmod(0o755)
+        tmux = self.root / "bin/tmux"
+        tmux.write_text(
+            '#!/bin/bash\n[ "$1" = has-session ] || exit 0\n[ -e "$HOME/pause-pid" ] && exit 1\nexit 0\n'
+        )
+        tmux.chmod(0o755)
+        env = {**self.env, "JOSUI_PANE_CMD": str(pane), "JOSUI_MODE": "worker"}
+        self.assertEqual(self.run_entrypoint(env=env).returncode, 0)
+        self.assertTrue(self.gone("pause-pid"), "the pause between pollers outlived the seat")
+
+    def test_josui_pane_0_turns_the_pane_poller_off(self) -> None:
+        self.fake_tmux()
+        env = {**self.env, **self.pane_stub(), "JOSUI_MODE": "worker", "JOSUI_PANE": "0"}
+        self.assertEqual(self.run_entrypoint(env=env).returncode, 0)
+        time.sleep(0.5)
+        self.assertFalse((self.home / "pane-env").exists())
+
+    def test_the_server_has_no_pane_poller(self) -> None:
+        self.assertEqual(self.run_entrypoint(env={**self.env, **self.pane_stub()}).returncode, 0)
+        time.sleep(0.5)
+        self.assertFalse((self.home / "pane-env").exists())
+
     def test_worker_without_a_homeserver_is_not_supervised(self) -> None:
         agent = self.root / "bin/claude-supervisor"
         agent.write_text('#!/bin/bash\ntouch "$HOME/agent-ran"\n')

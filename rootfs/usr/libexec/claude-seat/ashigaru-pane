@@ -1,0 +1,36 @@
+#!/bin/sh
+# Run the Desk's pane poller for this seat, or do nothing.
+#
+# Started by claude-entrypoint beside Claude Code (pane_loop), for a worker:
+#
+#   ashigaru-pane
+#
+# `ashigaru pane` asks the Ashigaru Desk for Scott's /cc and /clear button
+# presses, types them into the seat's tmux pane (ASHIGARU_PANE_SOCKET and
+# ASHIGARU_PANE_TARGET say which), and shows the pane on the seat's Desk page
+# while he watches.
+#
+# The same rule as ashigaru-hook: a seat learns where its Desk is from
+# ASHIGARU_URL, and its key from ASHIGARU_API_KEY_FILE (a mounted file) or
+# ASHIGARU_API_KEY. Until both are staged for a seat, this exits 0 and says
+# nothing: the image ships ahead of the keys, and a seat without them is not
+# misconfigured, only not yet cut over. An ashigaru too old to have `pane`
+# says so once and exits 0 as well; the entrypoint retries later, so the seat
+# picks the poller up when the RPM does.
+
+[ -n "${ASHIGARU_URL:-}" ] || exit 0
+if [ -n "${ASHIGARU_API_KEY_FILE:-}" ]; then
+  [ -r "$ASHIGARU_API_KEY_FILE" ] || exit 0
+elif [ -z "${ASHIGARU_API_KEY:-}" ]; then
+  exit 0
+fi
+
+if ! command -v ashigaru > /dev/null 2>&1; then
+  echo "ashigaru-pane: the Desk is configured but ashigaru is not installed" >&2
+  exit 0
+fi
+if ! ashigaru pane --help > /dev/null 2>&1; then
+  echo "ashigaru-pane: this ashigaru has no pane command yet" >&2
+  exit 0
+fi
+exec ashigaru pane "$@"
