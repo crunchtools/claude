@@ -200,10 +200,10 @@ def remote_status(host: str, port: int, address: str = "127.0.0.1") -> str:
 def supervise(port: int, host: str, remote: int, wg_address: str) -> None:
     """Keep the tunnel (and the WireGuard relay, if asked) up until signalled:
     restart each ssh whenever it exits."""
-    commands = [["ssh", *SSH_OPTIONS, "-R", f"127.0.0.1:{remote}:127.0.0.1:{port}", host]]
+    commands = [("tunnel", ["ssh", *SSH_OPTIONS, "-R", f"127.0.0.1:{remote}:127.0.0.1:{port}", host])]
     if wg_address:
         # No -N: this ssh runs the relay, whose stdin is ours, so it ends with us.
-        commands.append(["ssh", "-o", "BatchMode=yes", host, relay_command(wg_address, remote)])
+        commands.append((f"relay on {wg_address}", ["ssh", "-o", "BatchMode=yes", host, relay_command(wg_address, remote)]))
     children: list[subprocess.Popen | None] = [None] * len(commands)
 
     def stop(_signum, _frame):
@@ -216,10 +216,10 @@ def supervise(port: int, host: str, remote: int, wg_address: str) -> None:
     signal.signal(signal.SIGINT, stop)
     log = (STATE_DIR / f"{port}.log").open("a")
     while True:
-        for n, command in enumerate(commands):
+        for n, (role, command) in enumerate(commands):
             proc = children[n]
             if proc is None or proc.poll() is not None:
-                log.write(f"{time.strftime('%F %T')} start {'relay on ' + wg_address if n else 'tunnel'}\n")
+                log.write(f"{time.strftime('%F %T')} start {role}\n")
                 log.flush()
                 children[n] = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=log, stderr=log)
         time.sleep(RETRY_SECONDS)
@@ -237,6 +237,9 @@ def start(port: int, wireguard: bool = False) -> int:
         return 1
     for state in load_states():
         if state["port"] == port:
+            if wireguard and not state.get("wireguard"):
+                stop([port])  # restart it with the relay
+                break
             print(f"Already forwarding: http://localhost:{state['remote']} on {state['host']}")
             return 0
     try:

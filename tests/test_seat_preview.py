@@ -18,6 +18,7 @@ import time
 import unittest
 import urllib.request
 from pathlib import Path
+from unittest import mock
 
 TOOL = Path(__file__).resolve().parent.parent / "rootfs/usr/libexec/claude-seat/seat-preview"
 
@@ -140,6 +141,20 @@ class CliTest(unittest.TestCase):
         (state / "5000.json").write_text('{"port": 5000, "host": "dolza", "remote": 5050, "pid": 999999}')
         self.assertIn("No previews running", self.run_tool("list").stdout)
         self.assertFalse((state / "5000.json").exists())
+
+    def test_wireguard_restarts_a_forward_started_without_it(self) -> None:
+        sp = load()
+        running = {"port": 5000, "host": "dolza", "remote": 5050, "pid": 1, "wireguard": ""}
+        with (
+            mock.patch.dict(os.environ, {"JOSUI_NAME": "Dolza 1 - Max"}),
+            mock.patch.object(sp, "listening", return_value=True),
+            mock.patch.object(sp, "load_states", return_value=[running]),
+            mock.patch.object(sp, "stop") as stop,
+            mock.patch.object(sp, "wireguard_address", return_value="") as wg,
+        ):
+            self.assertEqual(sp.start(5000, wireguard=True), 1)  # no wg0 on the fake host
+        stop.assert_called_once_with([5000])
+        wg.assert_called_once_with("dolza")
 
 
 class ImageTest(unittest.TestCase):
