@@ -56,6 +56,21 @@ mkdir -p "$claude_dir/skills" "$claude_dir/hooks" "$workdir"
 # and fails with "no such file or directory" rather than create it.
 mkdir -p "$HOME/.local/share/containers/storage/tmp"
 
+# The base image's containers.conf sets netns="host", so a nested container
+# shares the seat's network namespace: `-p` is dropped without a word and
+# whatever it listens on answers on every seat address (a2350). Its own netns
+# needs pasta, and pasta needs /dev/net/tun, which a seat has only when its
+# unit passes it -- netns="private" without it fails every nested run with
+# "Failed to set up tap device in namespace", the gates that need the gateway
+# included. So the drop-in follows the device, and comes off again with it.
+nested_netns_conf="$HOME/.config/containers/containers.conf.d/50-seat-netns.conf"
+if [ -c "${JOSUI_TUN_DEVICE:-/dev/net/tun}" ]; then
+  mkdir -p "${nested_netns_conf%/*}"
+  printf '[containers]\nnetns = "private"\n' > "$nested_netns_conf"
+else
+  rm -f "$nested_netns_conf"
+fi
+
 # The lock table lives in /dev/shm, which starts empty at every seat start,
 # while the storage volume keeps the lock numbers it handed out; the next
 # podman call then reports a deadlock. Nothing runs yet, so renumber now. A
