@@ -6,6 +6,17 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- A seat's ssh to gloval, exedore, dolza and breetai goes through the Trentina gateway, as GitLab's
+  already does (a2171). `/etc/ssh/ssh_config.d/40-claude-seat-ssh.conf` (was `-gitlab.conf`) gives
+  each alias a ProxyCommand that passes the alias as typed (`%n`), not `%h`: the seat's own config
+  sets an address as HostName, and the gateway takes only a name of two or more labels.
+  `ssh-connect-proxy` looks the alias up in the host-provided `/etc/josui/ssh-hosts` (`alias name`
+  per line), so the private overlay names stay out of the image; a missing file or alias refuses
+  before reaching the gateway. gloval defaults to port 22422. Every seat gets the same file; which
+  seat reaches which host is the gateway's grant, so an ungranted host is a refusal with a reason.
+
 ## [1.29.0] - 2026-12-04
 
 ### Added
