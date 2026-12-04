@@ -20,6 +20,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- ashigaru 7.0.0 -> 7.3.1 (a2318). It carries the self-wrap, which after a seat's CC-DONE runs
+  `claude-supervisor clear` from `ashigaru hook next`, and `ashigaru pane`, which the pane poller
+  the entrypoint starts runs. The boot gate checks `ashigaru pane` is there.
 - claude-supervisor 2.1.0 -> 2.2.1, so a seat's self-wrap can run `claude-supervisor clear`
   and type /clear into its own idle session (a2318). 2.2.0 shipped no packages; 2.2.1 is its
   first installable release. The boot gate checks the image's supervisor offers `clear`.
