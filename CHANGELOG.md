@@ -20,6 +20,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- claude-supervisor 2.1.0 -> 2.2.1, so a seat's self-wrap can run `claude-supervisor clear`
+  and type /clear into its own idle session (a2318). 2.2.0 shipped no packages; 2.2.1 is its
+  first installable release. The boot gate checks the image's supervisor offers `clear`.
+
 - ci.yml's `gate` job gains `id-token: write`, so sdlc's scott-rules check can ask the Ashigaru Desk whether Scott approved a fenced rule change (a2271).
 
 ### Fixed

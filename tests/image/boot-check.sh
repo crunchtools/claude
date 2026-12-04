@@ -7,7 +7,12 @@ set -euxo pipefail
 
 claude --version
 claude-supervisor --version
-test "$(claude-supervisor --version)" = "claude-supervisor 2.1.0"
+test "$(claude-supervisor --version)" = "claude-supervisor 2.2.1"
+# The seat self-wrap runs `claude-supervisor clear`, which 2.2.0 added (a2318). With no session
+# it refuses (1); a supervisor without the subcommand answers with usage (2).
+rc=0
+claude-supervisor clear || rc=$?
+test "$rc" -eq 1
 claude-agent --version
 python3 -c "import sys; assert sys.version_info[:2] >= (3, 14), sys.version"
 uv --version
