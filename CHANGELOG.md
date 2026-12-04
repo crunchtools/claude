@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.29.0] - 2026-12-04
+
 ### Added
 
 - `seat-preview <port>` shows a seat's dev server to the person at its desktop. A seat's
