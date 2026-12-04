@@ -157,6 +157,18 @@ class CliTest(unittest.TestCase):
         stop.assert_called_once_with([5000])
         wg.assert_called_once_with("dolza")
 
+    def test_the_log_starts_over_past_its_limit(self) -> None:
+        sp = load()
+        path = Path(self.home) / "5000.log"
+        with path.open("a") as log:
+            log.write("x" * 10)
+            sp.log_start(log, "tunnel")
+        self.assertTrue(path.read_text().startswith("x" * 10))  # under the limit: kept
+        with path.open("a") as log:
+            log.write("x" * (sp.LOG_LIMIT + 1))
+            sp.log_start(log, "tunnel")
+        self.assertRegex(path.read_text(), r"^\S+ \S+ start tunnel\n$")
+
 
 class ImageTest(unittest.TestCase):
     def test_the_image_makes_it_executable_and_puts_it_on_path(self) -> None:

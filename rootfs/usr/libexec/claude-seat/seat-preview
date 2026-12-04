@@ -199,6 +199,14 @@ def remote_status(host: str, port: int, address: str = "127.0.0.1") -> str:
     return "" if status in ("", "000") else status
 
 
+def log_start(log, role: str) -> None:
+    """Note a child's (re)start, starting the log over once it passes LOG_LIMIT."""
+    if log.tell() > LOG_LIMIT:
+        log.truncate(0)
+    log.write(f"{time.strftime('%F %T')} start {role}\n")
+    log.flush()
+
+
 def supervise(port: int, host: str, remote: int, wg_address: str) -> None:
     """Keep the tunnel (and the WireGuard relay, if asked) up until signalled:
     restart each ssh whenever it exits."""
@@ -221,10 +229,7 @@ def supervise(port: int, host: str, remote: int, wg_address: str) -> None:
         for n, (role, command) in enumerate(commands):
             proc = children[n]
             if proc is None or proc.poll() is not None:
-                if log.tell() > LOG_LIMIT:
-                    log.truncate(0)
-                log.write(f"{time.strftime('%F %T')} start {role}\n")
-                log.flush()
+                log_start(log, role)
                 children[n] = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=log, stderr=log)
         time.sleep(RETRY_SECONDS)
 
