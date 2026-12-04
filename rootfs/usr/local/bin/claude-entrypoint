@@ -712,13 +712,35 @@ sync_loop() {
     "${skills_sync[@]}"
   done
 }
+
+# The Desk's pane poller (`ashigaru pane`, via ashigaru-pane), for a worker:
+# it types Scott's /cc and /clear button presses into the seat's pane and
+# shows the pane on the seat's Desk page. Like sync_loop, not a supervised
+# pid: a poller that dies must not take the seat down. It is restarted ten
+# seconds after it fails, and a minute after it exits 0, which is what a seat
+# the Desk is not yet configured for (or with an ashigaru too old for `pane`)
+# does at once. JOSUI_PANE=0 turns it off.
+pane_loop() {
+  set +e
+  trap 'kill $(jobs -p) 2>/dev/null; exit 0' TERM
+  while :; do
+    env ${pane_socket:+ASHIGARU_PANE_SOCKET=$pane_socket} ASHIGARU_PANE_TARGET="$pane_target" \
+      "${JOSUI_PANE_CMD:-/usr/libexec/claude-seat/ashigaru-pane}" &
+    wait $!
+    if [ $? = 0 ]; then sleep 60 & else sleep 10 & fi
+    wait $!
+  done
+}
+pane_pid=
+pane_socket=
+pane_target=
 skills_interval=${JOSUI_SKILLS_SYNC_INTERVAL:-600}
 sync_pid=
 if [[ $skills_interval =~ ^[1-9][0-9]*$ ]]; then
   sync_loop &
   sync_pid=$!
   # Every way out, an early `exit 1` included, stops it.
-  trap 'kill "$sync_pid" 2>/dev/null || true' EXIT
+  trap 'kill "$sync_pid" $pane_pid 2>/dev/null || true' EXIT
 elif [ "$skills_interval" != 0 ]; then
   log "JOSUI_SKILLS_SYNC_INTERVAL is not a whole number of seconds; skills sync only at start"
 fi
@@ -732,8 +754,10 @@ supervised=
 if [ "${JOSUI_MODE:-server}" = worker ] && [ -n "$session" ]; then
   start_supervised_worker
   supervised=1
+  pane_socket=claude-agent pane_target==claude-agent:0
 elif [ "${JOSUI_MODE:-server}" = worker ]; then
   start_worker_session
+  pane_target==dev:0
   # Polled rather than waited on: tmux daemonises, so the session has no child
   # pid here to wait for.
   while "${JOSUI_TMUX_CMD:-tmux}" has-session -t dev 2>/dev/null; do sleep 5; done &
@@ -742,6 +766,10 @@ else
   claude "${server_args[@]}" > /dev/null &
   pids+=($!)
 fi
+if [ -n "$pane_target" ] && [ "${JOSUI_PANE:-1}" != 0 ]; then
+  pane_loop &
+  pane_pid=$!
+fi
 if [ -n "$session" ] && [ -z "$supervised" ]; then
   claude-supervisor run -- --permission-mode "${JOSUI_PERMISSION_MODE:-acceptEdits}" &
   pids+=($!)
@@ -749,10 +777,10 @@ fi
 if [ -n "${JOSUI_TMUX:-}" ] && [ "${JOSUI_MODE:-server}" != worker ]; then
   start_tmux_session
 fi
-trap 'kill "${pids[@]}" $sync_pid 2>/dev/null' TERM INT
+trap 'kill "${pids[@]}" $sync_pid $pane_pid 2>/dev/null' TERM INT
 status=0
 wait -n "${pids[@]}" || status=$?
 log "a supervised process ended (status $status), stopping"
-kill "${pids[@]}" $sync_pid 2>/dev/null || true
+kill "${pids[@]}" $sync_pid $pane_pid 2>/dev/null || true
 wait || true
 exit "$status"

@@ -1365,6 +1365,67 @@ class EntrypointTest(EntrypointCase):
         self.assertIn("podman exec -it <service> claude-supervisor attach --rw", result.stderr)
         self.assertNotIn("tmux attach -t dev", result.stderr)
 
+    # The Desk's pane poller runs beside a worker, aimed at its pane.
+    def pane_stub(self) -> dict[str, str]:
+        pane = self.root / "bin/ashigaru-pane-stub"
+        pane.write_text('#!/bin/bash\nenv > "$HOME/pane-env.tmp"\nmv "$HOME/pane-env.tmp" "$HOME/pane-env"\n')
+        pane.chmod(0o755)
+        return {"JOSUI_PANE_CMD": str(pane)}
+
+    def hold_until_pane_ran(self) -> None:
+        # Stand-ins that keep the seat up until the poller has started.
+        wait = 'for _ in $(seq 100); do [ -e "$HOME/pane-env" ] && break; sleep 0.1; done\n'
+        tmux = self.root / "bin/tmux"
+        tmux.write_text(
+            '#!/bin/bash\nprintf "%s\\n" "$*" >> "$HOME/tmux-args"\n'
+            '[ "$1" = has-session ] && [ ! -e "$HOME/pane-env" ] && exit 0\n'
+            '[ "$1" = has-session ] && exit 1\nexit 0\n'
+        )
+        tmux.chmod(0o755)
+        agent = self.root / "bin/claude-supervisor"
+        agent.write_text("#!/bin/bash\n" + wait + "exit 7\n")
+        agent.chmod(0o755)
+
+    def pane_env(self) -> dict[str, str]:
+        lines = (self.home / "pane-env").read_text().splitlines()
+        return dict(line.split("=", 1) for line in lines if "=" in line)
+
+    def test_a_worker_session_gets_the_pane_poller_aimed_at_dev(self) -> None:
+        self.hold_until_pane_ran()
+        env = {**self.env, **self.pane_stub(), "JOSUI_MODE": "worker", "JOSUI_NAME": "Vertex 1"}
+        result = self.run_entrypoint(env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        seen = self.pane_env()
+        self.assertEqual(seen["ASHIGARU_PANE_TARGET"], "=dev:0")
+        self.assertNotIn("ASHIGARU_PANE_SOCKET", seen)
+
+    def test_a_texted_worker_gets_the_pane_poller_aimed_at_claude_agent(self) -> None:
+        env = {
+            **self.session_env(),
+            **self.pane_stub(),
+            "JOSUI_MODE": "worker",
+            "JOSUI_NAME": "Josui Prime",
+            "ASHIGARU_PANE_SOCKET": "stale",
+        }
+        self.hold_until_pane_ran()
+        result = self.run_entrypoint(env=env)
+        self.assertEqual(result.returncode, 7, result.stderr)
+        seen = self.pane_env()
+        self.assertEqual(seen["ASHIGARU_PANE_SOCKET"], "claude-agent")
+        self.assertEqual(seen["ASHIGARU_PANE_TARGET"], "=claude-agent:0")
+
+    def test_josui_pane_0_turns_the_pane_poller_off(self) -> None:
+        self.fake_tmux()
+        env = {**self.env, **self.pane_stub(), "JOSUI_MODE": "worker", "JOSUI_PANE": "0"}
+        self.assertEqual(self.run_entrypoint(env=env).returncode, 0)
+        time.sleep(0.5)
+        self.assertFalse((self.home / "pane-env").exists())
+
+    def test_the_server_has_no_pane_poller(self) -> None:
+        self.assertEqual(self.run_entrypoint(env={**self.env, **self.pane_stub()}).returncode, 0)
+        time.sleep(0.5)
+        self.assertFalse((self.home / "pane-env").exists())
+
     def test_worker_without_a_homeserver_is_not_supervised(self) -> None:
         agent = self.root / "bin/claude-supervisor"
         agent.write_text('#!/bin/bash\ntouch "$HOME/agent-ran"\n')
