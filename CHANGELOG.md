@@ -13,7 +13,7 @@ All notable changes to this project are documented here. The format follows
   host's 127.0.0.1, on the seat's own ten ports (Max 1 is 5050-5059, Vertex 1 is 5010-5019).
   The tunnel reconnects on its own until `seat-preview stop`; `seat-preview list` shows what
   is forwarded where. The host must grant the ports: `seat-ssh grant` in crunchtools/josui.
-  `--wireguard` also serves it on the host's wg0 address (Max 1: http://10.44.0.20:5050), so
+  `--wireguard` also serves it on the host's wg0 address (Max 1: http://192.0.2.20:5050), so
   a phone on the WireGuard network can try it; the relay runs over the same ssh and ends
   with it.
 

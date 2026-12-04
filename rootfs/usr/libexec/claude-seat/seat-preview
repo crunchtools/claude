@@ -23,7 +23,7 @@ writes them as permitlisten), and only on the seat's own desktop.
 
 --wireguard also opens the preview to the WireGuard network, so a phone on
 it can try the app: a small relay runs on the host, over the same ssh, bound
-to the host's wg0 address (10.44.0.20:5050 for Max 1) and forwarding to the
+to the host's wg0 address (192.0.2.20:5050 for Max 1) and forwarding to the
 tunnel's loopback end. It reads its stdin and exits when ssh goes away, so it
 never outlives the preview. wg0 is in the host's trusted firewall zone; no
 other interface is touched.
@@ -37,6 +37,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import fcntl
 import json
 import os
 import re
@@ -53,6 +54,7 @@ BLOCK = 10
 MODEL_OFFSET = {"vertex": 0, "max": 4}
 RETRY_SECONDS = 3
 VERIFY_SECONDS = 15
+LOG_LIMIT = 1 << 20  # the supervisor starts its log over past this, so an outage cannot fill the disk
 SSH_FAILED = 255  # ssh's own exit status for a connection or auth failure
 MAX_PORT = 65535
 WG_INTERFACE = "wg0"
@@ -219,6 +221,8 @@ def supervise(port: int, host: str, remote: int, wg_address: str) -> None:
         for n, (role, command) in enumerate(commands):
             proc = children[n]
             if proc is None or proc.poll() is not None:
+                if log.tell() > LOG_LIMIT:
+                    log.truncate(0)
                 log.write(f"{time.strftime('%F %T')} start {role}\n")
                 log.flush()
                 children[n] = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=log, stderr=log)
@@ -235,6 +239,10 @@ def start(port: int, wireguard: bool = False) -> int:
     if not listening(port):
         print(f"seat-preview: nothing is listening on localhost:{port} yet; start the server first", file=sys.stderr)
         return 1
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    # Held until exit, so a second start of this port waits and then sees the first one's state.
+    lock = (STATE_DIR / f"{port}.lock").open("w")
+    fcntl.flock(lock, fcntl.LOCK_EX)
     for state in load_states():
         if state["port"] == port:
             if wireguard and not state.get("wireguard"):
@@ -250,7 +258,6 @@ def start(port: int, wireguard: bool = False) -> int:
     if wireguard and not wg_address:
         print(f"seat-preview: {host} has no {WG_INTERFACE} address", file=sys.stderr)
         return 1
-    STATE_DIR.mkdir(parents=True, exist_ok=True)
     proc = subprocess.Popen(
         [sys.executable, os.path.realpath(__file__), "_supervise", str(port), host, str(remote), wg_address],
         stdin=subprocess.DEVNULL,

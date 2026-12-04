@@ -62,10 +62,10 @@ class SlotsTest(unittest.TestCase):
 class WireguardTest(unittest.TestCase):
     def test_relay_command_carries_the_relay_and_its_arguments(self) -> None:
         sp = load()
-        command = sp.relay_command("10.44.0.20", 5050)
+        command = sp.relay_command("192.0.2.20", 5050)
         code = command.split("echo ")[1].split(" |")[0]
         self.assertEqual(base64.b64decode(code).decode(), sp.RELAY)
-        self.assertTrue(command.endswith(" 10.44.0.20 5050"))
+        self.assertTrue(command.endswith(" 192.0.2.20 5050"))
 
     def test_relay_forwards_and_exits_when_stdin_closes(self) -> None:
         sp = load()
@@ -146,6 +146,7 @@ class CliTest(unittest.TestCase):
         sp = load()
         running = {"port": 5000, "host": "dolza", "remote": 5050, "pid": 1, "wireguard": ""}
         with (
+            mock.patch.object(sp, "STATE_DIR", Path(self.home) / ".cache/seat-preview"),
             mock.patch.dict(os.environ, {"JOSUI_NAME": "Dolza 1 - Max"}),
             mock.patch.object(sp, "listening", return_value=True),
             mock.patch.object(sp, "load_states", return_value=[running]),
