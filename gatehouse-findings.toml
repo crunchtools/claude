@@ -53,3 +53,11 @@ file = "Containerfile"
 evidence = "RUN git config --system \\\n        'includeIf.hasconfig:remote.*.url:https://github.com/crunchtools/**.path' \\\n        /usr/share/developer/crunchtools-hooks.gitconfig && \\\n    pre-commit init-templatedir -t pre-commit -t pre-merge-commit -t pre-push"
 status = "not-a-bug"
 reason = "A repository cannot set its own remote URL: .git/config is never cloned, and origin is the URL the seat cloned from, which goes through the gateway to crunchtools on GitHub. Only something already running in the seat can change it."
+
+[[findings]]
+agent = "constitution"
+category = "constitution"
+file = "rootfs/usr/libexec/claude-seat/ashigaru-pane"
+evidence = "elif [ -z \"${ASHIGARU_API_KEY:-}\" ]; then\n  exit 0\nfi"
+status = "not-a-bug"
+reason = "Same configuration rule as ashigaru-hook, which the ashigaru CLI itself honours: a mounted ASHIGARU_API_KEY_FILE is what seats use, and ASHIGARU_API_KEY is only the fallback the CLI also reads. The wrapper adds no new secret to the environment."

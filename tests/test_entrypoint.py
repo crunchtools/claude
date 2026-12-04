@@ -1414,6 +1414,25 @@ class EntrypointTest(EntrypointCase):
         self.assertEqual(seen["ASHIGARU_PANE_SOCKET"], "claude-agent")
         self.assertEqual(seen["ASHIGARU_PANE_TARGET"], "=claude-agent:0")
 
+    def test_a_pane_poller_that_fails_is_started_again(self) -> None:
+        # sleep 10, the wait after a failure, returns at once; others are real.
+        real = shutil.which("sleep") or "/bin/sleep"
+        nap = self.root / "bin/sleep"
+        nap.write_text(f'#!/bin/bash\n[ "$1" = 10 ] && exit 0\nexec {real} "$@"\n')
+        nap.chmod(0o755)
+        pane = self.root / "bin/ashigaru-pane-stub"
+        pane.write_text('#!/bin/bash\necho run >> "$HOME/pane-runs"\nexit 1\n')
+        pane.chmod(0o755)
+        tmux = self.root / "bin/tmux"
+        tmux.write_text(
+            '#!/bin/bash\n[ "$1" = has-session ] || exit 0\n'
+            '[ "$(grep -c run "$HOME/pane-runs" 2>/dev/null)" -ge 3 ] && exit 1\nexit 0\n'
+        )
+        tmux.chmod(0o755)
+        env = {**self.env, "JOSUI_PANE_CMD": str(pane), "JOSUI_MODE": "worker"}
+        self.assertEqual(self.run_entrypoint(env=env).returncode, 0)
+        self.assertGreaterEqual(len((self.home / "pane-runs").read_text().split()), 3)
+
     def test_josui_pane_0_turns_the_pane_poller_off(self) -> None:
         self.fake_tmux()
         env = {**self.env, **self.pane_stub(), "JOSUI_MODE": "worker", "JOSUI_PANE": "0"}
