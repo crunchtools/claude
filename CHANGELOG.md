@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.30.0] - 2026-12-04
+
 ### Changed
 
 - A seat's ssh to gloval, exedore, dolza and breetai goes through the Trentina gateway, as GitLab's
