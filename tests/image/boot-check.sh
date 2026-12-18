@@ -68,8 +68,8 @@ test -x /usr/local/bin/developer-skills-sync
 test -x /usr/libexec/developer/seat-state
 test ! -e /etc/claude-code/managed-settings.d/40-developer-seat.json
 ashigaru --help > /dev/null
-test "$(rpm -q --qf '%{VERSION}' ashigaru)" = 7.8.11
-test "$(python3 -c 'import ashigaru; print(ashigaru.__version__)')" = 7.8.11
+test "$(rpm -q --qf '%{VERSION}' ashigaru)" = 7.8.12
+test "$(python3 -c 'import ashigaru; print(ashigaru.__version__)')" = 7.8.12
 # The pane poller the entrypoint starts (a2316) runs `ashigaru pane`, which 7.3.1 added (a2318).
 ashigaru pane --help > /dev/null
 # Prime marks who a blocked item waits on with `update --blocked-on` (7.2.0, a2576).
