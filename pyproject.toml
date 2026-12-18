@@ -4,7 +4,7 @@
 # need_lock_dep) rather than reporting a pass it never ran.
 [project]
 name = "claude"
-version = "1.30.2"
+version = "1.30.3"
 requires-python = ">=3.10"
 dependencies = []
 
