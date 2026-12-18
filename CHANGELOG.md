@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.30.1] - 2026-12-18
+
 ### Changed
 
 - A nested container gets its own network namespace when the seat has `/dev/net/tun` (a2350).
@@ -16,6 +18,7 @@ All notable changes to this project are documented here. The format follows
   device fails every nested run, gates included. Nothing changes until a seat's unit adds
   `AddDevice=/dev/net/tun`; the README's "Nested container networking" says who can reach a
   nested listener until then.
+- Seats carry the Ashigaru CLI 7.8.7, up from 7.3.1, so they have the current Desk commands, including `update --blocked-on`.
 
 ## [1.30.0] - 2026-12-04
 
