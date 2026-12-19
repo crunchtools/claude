@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.30.5] - 2026-12-19
+
+### Changed
+
+- Seats carry the Ashigaru CLI 7.8.13, up from 7.8.12, so they run the commands the Desk released.
+
 ## [1.30.4] - 2026-12-18
 
 ### Changed
