@@ -87,8 +87,8 @@ ARG CLAUDE_SUPERVISOR_TRENTINA_SHA256=eb06dab4744385ffca859fe93f083cf08d9dc5688d
 # sha256 of that release's fc45 RPM -- plus the two version pins in the boot
 # gate (tests/image/boot-check.sh), which check the image independently.
 # Only one RPM is installed (noarch, one dist), so one hash covers it.
-ARG ASHIGARU_VERSION=7.8.13
-ARG ASHIGARU_SHA256=8e69c99b632dff2e14cdc2ba86628ce64c93d755ba92d69e6bd97153dd755a5b
+ARG ASHIGARU_VERSION=7.8.14
+ARG ASHIGARU_SHA256=259539674c20d67d759e4621abc0cac3543257f7ebdccfe72304fda2265560b0
 
 USER 0
 
