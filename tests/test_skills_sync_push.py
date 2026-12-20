@@ -49,10 +49,10 @@ class PushTest(unittest.TestCase):
         result = self.push("exedore", f"max1={one}", f"max2={two}")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(
-            (self.out / "pcloud:Monitoring_SkillsSync_exedore.max1").read_text(),
+            (self.out / "pcloud:Backups_Monitoring_SkillsSync_exedore.max1").read_text(),
             "SKILLSSYNC host=exedore seat=max1 " + LINE.removeprefix("SKILLSSYNC "),
         )
-        self.assertTrue((self.out / "pcloud:Monitoring_SkillsSync_exedore.max2").exists())
+        self.assertTrue((self.out / "pcloud:Backups_Monitoring_SkillsSync_exedore.max2").exists())
 
     def test_a_missing_or_bad_file_is_skipped_and_reported(self) -> None:
         good = self.status("good")
@@ -62,7 +62,7 @@ class PushTest(unittest.TestCase):
         self.assertIn("max1: no status line", result.stderr)
         self.assertIn("max2: no status line", result.stderr)
         self.assertEqual(
-            sorted(p.name for p in self.out.iterdir()), ["pcloud:Monitoring_SkillsSync_exedore.max3"]
+            sorted(p.name for p in self.out.iterdir()), ["pcloud:Backups_Monitoring_SkillsSync_exedore.max3"]
         )
 
     def test_a_failed_upload_is_reported_and_the_rest_still_go(self) -> None:
@@ -72,7 +72,7 @@ class PushTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("max1: copying the status", result.stderr)
         self.assertEqual(
-            sorted(p.name for p in self.out.iterdir()), ["pcloud:Monitoring_SkillsSync_exedore.max2"]
+            sorted(p.name for p in self.out.iterdir()), ["pcloud:Backups_Monitoring_SkillsSync_exedore.max2"]
         )
 
     def test_names_are_checked(self) -> None:
