@@ -8,9 +8,9 @@ Antigravity, OpenClaw, Hermes) still reach for xdg-open, $BROWSER or a
 sensible-browser to show a person a page, so this takes all of those names and
 writes the links, one JSON line, to the host-open socket the seat's quadlet
 mounts at /run/host-open. host-open on the host checks them and opens them in
-the browser of the machine Scott is at: the host's own, or the one it forwards
-to (crunchtools/josui tools/host-open). Nothing leaves the seat over the
-network.
+Chrome on the desktop the seat runs on (crunchtools/josui tools/host-open).
+Nothing leaves the seat over the network. A seat on a host that is no desktop
+(Exedore) has no socket, and gets the links printed instead.
 
 Only http and https links: a path inside the seat means nothing on the host.
 Several links in one call open as tabs of one new window.
