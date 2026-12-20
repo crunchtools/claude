@@ -91,6 +91,13 @@ class XdgOpenTest(unittest.TestCase):
         self.assertEqual(status, self.xo.NO_OPENER)
         self.assertIn("https://example.com/", err)
 
+    def test_any_other_socket_failure_is_status_4_with_the_links(self) -> None:
+        with mock.patch.object(self.xo.socket.socket, "connect", side_effect=PermissionError("denied")):
+            status, err = self.run_tool("https://example.com/")
+        self.assertEqual(status, self.xo.FAILED)
+        self.assertIn("denied", err)
+        self.assertIn("https://example.com/", err)
+
     def test_only_web_links_are_handed_over(self) -> None:
         for bad in ("/tmp/draft.md", "file:///etc/passwd", "javascript:alert(1)", "https://", "https://a b"):
             with self.subTest(bad=bad):
