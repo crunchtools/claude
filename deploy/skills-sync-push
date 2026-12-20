@@ -6,7 +6,7 @@
 # claude-skills-sync writes one status line into each checkout it keeps
 # (.git/skills-sync.status). Nagios runs only on gloval and cannot see a seat,
 # so a timer on each host runs this to copy every line to
-# $SKILLS_SYNC_REMOTE/<host>.<seat> (default pcloud:Monitoring/SkillsSync),
+# $SKILLS_SYNC_REMOTE/<host>.<seat> (default pcloud:Backups/Monitoring/SkillsSync),
 # with host= and seat= put in front. check_skills_sync.sh on gloval
 # (crunchtools/nagios-agent) judges them -- the route Cold Copy Freshness
 # already takes from Exedore.
@@ -20,7 +20,7 @@ set -uo pipefail
 usage() { echo "usage: skills-sync-push HOST SEAT=STATUS_FILE..." >&2; exit 2; }
 log() { echo "skills-sync-push: $*" >&2; }
 
-remote=${SKILLS_SYNC_REMOTE:-pcloud:Monitoring/SkillsSync}
+remote=${SKILLS_SYNC_REMOTE:-pcloud:Backups/Monitoring/SkillsSync}
 rclone=${RCLONE:-rclone}
 name='^[a-z0-9][a-z0-9-]*$'
 
