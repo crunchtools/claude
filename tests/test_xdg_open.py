@@ -70,12 +70,12 @@ class XdgOpenTest(unittest.TestCase):
 
     def test_links_reach_host_open_with_the_seat_name(self) -> None:
         host = FakeHostOpen(self.sock)
-        status, _ = self.run_tool("https://www.chase.com/", "http://www.keybank.com")
+        status, _ = self.run_tool("https://bank.example.com/", "http://card.example.org")
         host.close()
         self.assertEqual(status, 0)
         self.assertEqual(
             host.request,
-            {"seat": "Breetai 1 - Max", "urls": ["https://www.chase.com/", "http://www.keybank.com"]},
+            {"seat": "Breetai 1 - Max", "urls": ["https://bank.example.com/", "http://card.example.org"]},
         )
 
     def test_a_refusal_prints_the_links_to_open_by_hand(self) -> None:
