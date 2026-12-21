@@ -99,10 +99,25 @@ class XdgOpenTest(unittest.TestCase):
         self.assertIn("https://example.com/", err)
 
     def test_only_web_links_are_handed_over(self) -> None:
-        for bad in ("/tmp/draft.md", "file:///etc/passwd", "javascript:alert(1)", "https://", "https://a b"):
+        too_long = "https://example.com/" + "a" * self.xo.MAX_URL_LEN
+        for bad in (
+            "/tmp/draft.md",
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+            "https://",
+            "https://a b",
+            "https://example.com/\tx",
+            "https://example.com/\x7f",
+            "https://[::1",
+            too_long,
+        ):
             with self.subTest(bad=bad):
                 status, _ = self.run_tool(bad)
                 self.assertEqual(status, self.xo.USAGE)
+
+    def test_a_link_at_the_length_limit_passes_the_check(self) -> None:
+        url = "https://example.com/" + "a" * (self.xo.MAX_URL_LEN - len("https://example.com/"))
+        self.assertIsNone(self.xo.check(url))
 
     def test_too_many_links_is_refused_before_connecting(self) -> None:
         status, _ = self.run_tool(*[f"https://example.com/{n}" for n in range(self.xo.MAX_URLS + 1)])

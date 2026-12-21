@@ -42,7 +42,10 @@ def check(url: str) -> str | None:
         return f"longer than {MAX_URL_LEN} characters"
     if any(ord(c) < 0x21 or c == "\x7f" for c in url):
         return "contains whitespace or control characters"
-    parts = urlsplit(url)
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return "not a well-formed link"
     if parts.scheme.lower() not in ("http", "https") or not parts.netloc:
         return "not an http or https link (a seat's files are not on the host)"
     return None
