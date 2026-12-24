@@ -734,11 +734,99 @@ class EntrypointTest(EntrypointCase):
         (src / "gatehouse.env").write_text("OPENROUTER_API_KEY=sk-raw-key-from-the-mount\n")
         result = self.run_entrypoint()
         self.assertEqual(result.returncode, 0, result.stderr)
+        self.assert_linked_to_the_mount()
         self.assertEqual(
             (self.home / ".config/mcp-env/gatehouse.env").read_text(),
             "OPENROUTER_API_KEY=sk-raw-key-from-the-mount\n",
         )
         self.assertIn("NOT using the gateway route", result.stderr)
+
+    def assert_linked_to_the_mount(self) -> None:
+        """a2663: the mounted key is read where it is, never copied into $HOME."""
+        installed = self.home / ".config/mcp-env/gatehouse.env"
+        self.assertTrue(installed.is_symlink())
+        self.assertEqual(Path(os.readlink(installed)), self.config / "mcp-env/gatehouse.env")
+        self.assertEqual(list((self.home / ".config/mcp-env").glob(".gatehouse.env.*")), [])
+
+    def test_a_mounted_gatehouse_env_rotates_without_a_restart(self) -> None:
+        src = self.config / "mcp-env"
+        src.mkdir()
+        (src / "gatehouse.env").write_text("OPENROUTER_API_KEY=sk-old\n")
+        self.assertEqual(self.run_entrypoint().returncode, 0)
+        (src / "gatehouse.env").write_text("OPENROUTER_API_KEY=sk-new\n")
+        self.assertEqual(
+            (self.home / ".config/mcp-env/gatehouse.env").read_text(), "OPENROUTER_API_KEY=sk-new\n"
+        )
+
+    def test_a_copy_an_older_image_left_is_replaced_by_the_link(self) -> None:
+        """The purge: the next start on this image retires the persisted key."""
+        src = self.config / "mcp-env"
+        src.mkdir()
+        (src / "gatehouse.env").write_text("OPENROUTER_API_KEY=sk-current\n")
+        dest = self.home / ".config/mcp-env"
+        dest.mkdir(parents=True)
+        (dest / "gatehouse.env").write_text("OPENROUTER_API_KEY=sk-stale-copy\n")
+        result = self.run_entrypoint()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assert_linked_to_the_mount()
+        self.assertNotIn("sk-stale-copy", (dest / "gatehouse.env").read_text())
+
+    def test_a_planted_symlink_is_replaced_by_the_link_to_the_mount(self) -> None:
+        src = self.config / "mcp-env"
+        src.mkdir()
+        (src / "gatehouse.env").write_text("OPENROUTER_API_KEY=sk-raw\n")
+        dest = self.home / ".config/mcp-env"
+        dest.mkdir(parents=True)
+        target = self.home / "stolen.env"
+        target.write_text("untouched\n")
+        (dest / "gatehouse.env").symlink_to(target)
+        self.assertEqual(self.run_entrypoint().returncode, 0)
+        self.assertEqual(target.read_text(), "untouched\n")
+        self.assert_linked_to_the_mount()
+
+    def test_a_link_that_cannot_be_placed_is_reported_not_fatal(self) -> None:
+        """A directory there makes the rename fail; nothing is followed or left behind."""
+        src = self.config / "mcp-env"
+        src.mkdir()
+        (src / "gatehouse.env").write_text("OPENROUTER_API_KEY=sk-raw\n")
+        dest = self.home / ".config/mcp-env"
+        (dest / "gatehouse.env").mkdir(parents=True)
+        result = self.run_entrypoint()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("gatehouse.env not linked", result.stderr)
+        self.assertEqual(list((dest / "gatehouse.env").iterdir()), [])
+        self.assertEqual(list(dest.glob(".gatehouse.env.*")), [])
+
+    def test_removing_the_mounted_gatehouse_env_returns_to_the_gateway_route(self) -> None:
+        src = self.config / "mcp-env"
+        src.mkdir()
+        (src / "gatehouse.env").write_text("OPENROUTER_API_KEY=sk-raw\n")
+        self.assertEqual(self.run_entrypoint().returncode, 0)
+        (src / "gatehouse.env").unlink()
+        result = self.run_entrypoint()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        written = self.home / ".config/mcp-env/gatehouse.env"
+        self.assertFalse(written.is_symlink())
+        self.assertIn("OPENROUTER_API_KEY=s3cret-token\n", written.read_text())
+
+    def test_a_stale_copy_with_no_mount_and_no_gateway_is_removed(self) -> None:
+        dest = self.home / ".config/mcp-env"
+        dest.mkdir(parents=True)
+        (dest / "gatehouse.env").write_text("OPENROUTER_API_KEY=sk-stale-copy\n")
+        env = {k: v for k, v in self.env.items() if k != "TRENTINA_MCP_TOKEN"}
+        result = self.run_entrypoint(env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse((dest / "gatehouse.env").exists())
+        self.assertIn("removed a stale copy", result.stderr)
+
+    def test_its_own_file_with_no_mount_and_no_gateway_is_kept(self) -> None:
+        self.assertEqual(self.run_entrypoint().returncode, 0)
+        env = {k: v for k, v in self.env.items() if k != "TRENTINA_MCP_TOKEN"}
+        result = self.run_entrypoint(env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        body = (self.home / ".config/mcp-env/gatehouse.env").read_text()
+        self.assertIn("OPENROUTER_API_KEY=s3cret-token\n", body)
+        self.assertNotIn("removed a stale copy", result.stderr)
 
     def test_a_generated_gatehouse_env_is_refreshed_not_mistaken_for_a_mount(self) -> None:
         """$HOME persists, so a file this wrote last start is not a mount.
@@ -810,7 +898,7 @@ class EntrypointTest(EntrypointCase):
         names = sorted(p.name for p in (self.home / ".config/mcp-env").iterdir())
         self.assertEqual(names, ["gatehouse.env"])
 
-    def test_no_gateway_token_leaves_the_mounted_gatehouse_env_alone(self) -> None:
+    def test_no_gateway_token_links_the_mounted_gatehouse_env(self) -> None:
         src = self.config / "mcp-env"
         src.mkdir()
         (src / "gatehouse.env").write_text("OPENROUTER_API_KEY=sk-raw\n")
@@ -818,11 +906,12 @@ class EntrypointTest(EntrypointCase):
         result = self.run_entrypoint(env=env)
         self.assertEqual(result.returncode, 0, result.stderr)
         # Failing here would take away the only Gatehouse such a seat can run.
+        self.assert_linked_to_the_mount()
         self.assertEqual(
             (self.home / ".config/mcp-env/gatehouse.env").read_text(),
             "OPENROUTER_API_KEY=sk-raw\n",
         )
-        self.assertIn("left as mounted", result.stderr)
+        self.assertIn("read from the mount", result.stderr)
 
     def test_the_url_is_not_settable_on_its_own(self) -> None:
         """Anything able to set it could redirect the gateway token."""
@@ -835,18 +924,19 @@ class EntrypointTest(EntrypointCase):
             "GATEHOUSE_LLM_BASE_URL=http://192.0.2.2:8019/proxy/llm/openrouter-gatehouse/v1\n", body
         )
 
-    def test_a_token_with_no_gateway_url_leaves_the_mount_alone(self) -> None:
+    def test_a_token_with_no_gateway_url_links_the_mount(self) -> None:
         src = self.config / "mcp-env"
         src.mkdir()
         (src / "gatehouse.env").write_text("OPENROUTER_API_KEY=sk-raw\n")
         env = {k: v for k, v in self.env.items() if k != "TRENTINA_MCP_URL"}
         result = self.run_entrypoint(env=env)
         self.assertEqual(result.returncode, 0, result.stderr)
+        self.assert_linked_to_the_mount()
         self.assertEqual(
             (self.home / ".config/mcp-env/gatehouse.env").read_text(),
             "OPENROUTER_API_KEY=sk-raw\n",
         )
-        self.assertIn("left as mounted", result.stderr)
+        self.assertIn("read from the mount", result.stderr)
 
     def test_a_gatehouse_env_symlinked_to_a_directory_is_replaced_not_followed(self) -> None:
         """Without mv -T a link to a directory takes the token inside it."""

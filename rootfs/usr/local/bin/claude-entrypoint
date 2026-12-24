@@ -377,6 +377,10 @@ install_mcp_env() {
   local found=0
   for name in "$src"/*.env; do
     [ -f "$name" ] || continue
+    # install_gatehouse_env links this one rather than copying it: $HOME is a
+    # persistent volume, and a copy of a key outlives the key being removed
+    # from the mount or rotated there (a2663).
+    [ "$(basename "$name")" = gatehouse.env ] && continue
     install -m 0600 "$name" "$dest/$(basename "$name")"
     found=$((found + 1))
   done
@@ -467,7 +471,7 @@ pin_private_http_host() {
 # into the python-sdlc image at a pin the PUSHED repo chooses, so this image
 # cannot establish that floor for anything but itself.
 #
-# A gatehouse.env in the mount WINS, and this writes nothing when one is
+# A gatehouse.env in the mount WINS, and this only links to it when one is
 # there. That is the opposite of what it did when first written, and the
 # reason is the Gatehouse floor below: a seat pushes many repos, and each one
 # pins its OWN python-sdlc rev, so the Gatehouse a gate runs is the pushed
@@ -500,6 +504,10 @@ pin_private_http_host() {
 # file -- so mounting the key on a seat is the cutover, once the repos that
 # seat pushes have moved. The path is written into an env file and becomes a
 # -v argument there, so it is held to plain path characters.
+# The first line of every gatehouse.env this writes, which is how a later
+# start tells its own file from a copy of the mount.
+ENTRYPOINT_HEADER="# Written by claude-entrypoint at container start. Do not edit: it is"
+
 install_gatehouse_env() {
   local dest="$HOME/.config/mcp-env" file="$HOME/.config/mcp-env/gatehouse.env"
   local keyfile=${JOSUI_GATEHOUSE_KEY_FILE:-/run/secrets/gatehouse-openrouter-key}
@@ -531,18 +539,38 @@ install_gatehouse_env() {
     url="${TRENTINA_MCP_URL%%/gateway/*}/proxy/llm/openrouter-gatehouse/v1"
     url=$(pin_private_http_host "$url")
   fi
+  # A mounted gatehouse.env is LINKED, never copied (a2663). It holds a raw
+  # key, and a copy in $HOME outlived the mount: removing the key from the
+  # mount, which is the cutover above, left it spendable in every seat's
+  # state volume. A link reads the mount at each use, so removing or
+  # rotating the file there takes effect at once, and it replaces the copy
+  # an older image left at the next start.
+  local link=""
   if [ -n "$direct" ]; then
     : # the mounted key decides; a mounted gatehouse.env is replaced
-  elif [ -z "${gateway_token:-}" ] || [ -z "$url" ]; then
-    # No gateway identity: leave whatever the mount provided. A seat without a
-    # token cannot use the gateway route at all, and failing here would take
-    # away the only Gatehouse this seat can run.
-    log "no gateway token or URL; gatehouse.env left as mounted"
-    return 0
   elif [ -f "$mounted" ]; then
-    # Loud, because a key left in the mount keeps a seat off the gateway route
-    # indefinitely and nothing else would say so.
-    log "gatehouse.env is mounted; NOT using the gateway route (RT#1559)"
+    link=1
+    if [ -n "${gateway_token:-}" ] && [ -n "$url" ]; then
+      # Loud, because a key left in the mount keeps a seat off the gateway
+      # route indefinitely and nothing else would say so.
+      log "gatehouse.env is mounted; NOT using the gateway route (RT#1559)"
+    else
+      log "no gateway token or URL; gatehouse.env read from the mount"
+    fi
+  elif [ -z "${gateway_token:-}" ] || [ -z "$url" ]; then
+    # No gateway identity and nothing mounted: a seat without a token cannot
+    # use the gateway route, so nothing is written. A plain file here that
+    # this function did not write is a copy of a gatehouse.env since removed
+    # from the mount, and is the key the removal was meant to retire.
+    if [ -f "$file" ] && ! [ -L "$file" ] \
+        && [ "$(head -n 1 "$file" 2> /dev/null)" != "$ENTRYPOINT_HEADER" ]; then
+      if rm -f "$file"; then
+        log "removed a stale copy of a mounted gatehouse.env"
+      else
+        log "cannot remove $file, a stale copy of a mounted gatehouse.env"
+      fi
+    fi
+    log "no gateway token or URL; gatehouse.env not written"
     return 0
   fi
   # $HOME is a persistent volume the agent can write, so no component of this
@@ -582,6 +610,18 @@ install_gatehouse_env() {
   # followed, and the token lands inside whatever it points at. With it, a real
   # directory there makes the rename fail, and that must not stop the seat.
   local tmp
+  if [ -n "$link" ]; then
+    # A fresh name and a rename, as for the file below. -u only names it:
+    # `ln -s` without -f refuses a name that exists by then, so it is never
+    # followed.
+    tmp=$(mktemp -u "$dest/.gatehouse.env.XXXXXX") \
+      && ln -s "$mounted" "$tmp" && mv -fT "$tmp" "$file" || {
+      log "cannot link $file to $mounted; gatehouse.env not linked"
+      [ -n "$tmp" ] && rm -f "$tmp"
+      return 0
+    }
+    return 0
+  fi
   tmp=$(mktemp "$dest/.gatehouse.env.XXXXXX") || {
     log "cannot create a temporary file in $dest; gatehouse.env not written"
     return 0
@@ -591,14 +631,14 @@ install_gatehouse_env() {
   # that could not run.
   if [ -n "$direct" ]; then
     cat > "$tmp" <<ENVEOF
-# Written by claude-entrypoint at container start. Do not edit: it is
+$ENTRYPOINT_HEADER
 # replaced on every start. See a968 in the README.
 GATEHOUSE_LLM_BASE_URL=$url
 OPENROUTER_API_KEY_FILE=$keyfile
 ENVEOF
   else
     cat > "$tmp" <<ENVEOF
-# Written by claude-entrypoint at container start. Do not edit: it is
+$ENTRYPOINT_HEADER
 # replaced on every start. See RT#1559.
 GATEHOUSE_LLM_BASE_URL=$url
 OPENROUTER_API_KEY=$gateway_token
