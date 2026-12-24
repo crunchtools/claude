@@ -6,6 +6,20 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.30.9] - 2026-12-24
+
+### Changed
+
+- skills-sync-push now writes status markers under pcloud:Backups/Monitoring/SkillsSync by default so pCloud keeps no top-level folder outside the standard ones.
+- CI now pins the 0.35.2 sdlc-bootstrap image, which carries the Hummingbird mirror-lag fix.
+- CI matches the sdlc template again: the image build sees the check result, a promote_tag dispatch republishes an existing release, and check can look up the PR a push merged.
+- Seats carry the Ashigaru CLI 7.8.18, up from 7.8.16, so they run the commands the Desk released.
+- Seats carry the Ashigaru CLI 7.8.19, up from 7.8.18, so they run the commands the Desk released.
+
+### Security
+
+- A seat no longer copies a mounted Gatehouse key file into its permanent home folder. It links to the read-only mount instead, so removing or rotating the key on the host takes effect at once, and the first start on this release replaces the old copy every seat kept.
+
 ## [1.30.8] - 2026-12-19
 
 ### Changed
