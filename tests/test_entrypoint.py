@@ -784,6 +784,19 @@ class EntrypointTest(EntrypointCase):
         self.assertEqual(target.read_text(), "untouched\n")
         self.assert_linked_to_the_mount()
 
+    def test_a_link_that_cannot_be_placed_is_reported_not_fatal(self) -> None:
+        """A directory there makes the rename fail; nothing is followed or left behind."""
+        src = self.config / "mcp-env"
+        src.mkdir()
+        (src / "gatehouse.env").write_text("OPENROUTER_API_KEY=sk-raw\n")
+        dest = self.home / ".config/mcp-env"
+        (dest / "gatehouse.env").mkdir(parents=True)
+        result = self.run_entrypoint()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("gatehouse.env not linked", result.stderr)
+        self.assertEqual(list((dest / "gatehouse.env").iterdir()), [])
+        self.assertEqual(list(dest.glob(".gatehouse.env.*")), [])
+
     def test_removing_the_mounted_gatehouse_env_returns_to_the_gateway_route(self) -> None:
         src = self.config / "mcp-env"
         src.mkdir()
