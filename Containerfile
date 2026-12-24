@@ -191,8 +191,11 @@ RUN chmod 0755 /usr/local/bin/claude-entrypoint /usr/local/bin/claude-worker \
         /usr/libexec/claude-seat/ashigaru-pane \
         /usr/libexec/claude-seat/seat-rejoin \
         /usr/libexec/claude-seat/ssh-connect-proxy \
-        /usr/libexec/claude-seat/seat-preview && \
+        /usr/libexec/claude-seat/seat-preview \
+        /usr/libexec/claude-seat/xdg-open && \
     ln -s /usr/libexec/claude-seat/seat-preview /usr/local/bin/seat-preview && \
+    for name in xdg-open sensible-browser x-www-browser www-browser; do \
+        ln -s /usr/libexec/claude-seat/xdg-open /usr/local/bin/$name; done && \
     bash -n /usr/local/bin/claude-entrypoint
 
 # The names this image had as `developer`, kept as links for one release
@@ -241,7 +244,11 @@ RUN git config --system \
 # rather than every unit. The key is not, and comes only from the unit
 # (ASHIGARU_API_KEY_FILE); without one `ashigaru` stops with "no API key" and
 # ashigaru-hook stays silent, as before.
+# BROWSER: tools that ask for a browser by variable (Python's webbrowser, gh,
+# git web--browse) get the same xdg-open shim as those that run it by name; it
+# hands web links to the host's browser through host-open (xdg-open's docstring).
 ENV HOME=/home/podman \
+    BROWSER=xdg-open \
     ASHIGARU_URL=https://ashigaru.crunchtools.com \
     LANG=C.UTF-8 \
     PYTEST_XDIST_AUTO_NUM_WORKERS=4 \

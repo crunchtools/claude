@@ -1,0 +1,94 @@
+#!/usr/bin/env python3
+"""xdg-open for a seat: hand web links to the host's browser (host-open).
+
+  xdg-open URL [URL ...]
+
+A seat has no browser and no display, by design. Agents (Claude, Codex,
+Antigravity, OpenClaw, Hermes) still reach for xdg-open, $BROWSER or a
+sensible-browser to show a person a page, so this takes all of those names and
+writes the links, one JSON line, to the host-open socket the seat's quadlet
+mounts at /run/host-open. host-open on the host checks them and opens them in
+Chrome on the desktop the seat runs on (crunchtools/josui tools/host-open).
+Nothing leaves the seat over the network. A seat on a host that is no desktop
+(Exedore) has no socket, and gets the links printed instead.
+
+Only http and https links: a path inside the seat means nothing on the host.
+Several links in one call open as tabs of one new window.
+
+Exit status follows xdg-open's: 0 handed over, 1 bad arguments, 3 no host-open
+on this seat, 4 refused or failed. On 3 and 4 the links are printed to stderr
+so whoever ran it can still open them by hand.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import socket
+import sys
+from urllib.parse import urlsplit
+
+SOCKET = os.environ.get("HOST_OPEN_SOCKET", "/run/host-open/host-open.sock")
+MAX_URLS = 20
+MAX_URL_LEN = 4096
+TIMEOUT = 15
+
+USAGE, NO_OPENER, FAILED = 1, 3, 4
+
+
+def check(url: str) -> str | None:
+    """Why url cannot be handed to the host, or None when it can."""
+    if len(url) > MAX_URL_LEN:
+        return f"longer than {MAX_URL_LEN} characters"
+    if any(ord(c) < 0x21 or c == "\x7f" for c in url):
+        return "contains whitespace or control characters"
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return "not a well-formed link"
+    if parts.scheme.lower() not in ("http", "https") or not parts.netloc:
+        return "not an http or https link (a seat's files are not on the host)"
+    return None
+
+
+def give_up(urls: list[str], why: str, status: int) -> int:
+    print(f"xdg-open: {why}; open by hand:", file=sys.stderr)
+    for url in urls:
+        print(f"  {url}", file=sys.stderr)
+    return status
+
+
+def main(argv: list[str]) -> int:
+    if not argv or argv[0] in ("-h", "--help"):
+        print(__doc__.strip(), file=sys.stderr if not argv else sys.stdout)
+        return USAGE if not argv else 0
+    if argv[0] == "--version":
+        print("xdg-open (claude seat host-open shim)")
+        return 0
+    if len(argv) > MAX_URLS:
+        print(f"xdg-open: at most {MAX_URLS} links at once", file=sys.stderr)
+        return USAGE
+    for url in argv:
+        if why := check(url):
+            print(f"xdg-open: {url[:200]}: {why}", file=sys.stderr)
+            return USAGE
+
+    request = {"seat": os.environ.get("JOSUI_NAME", socket.gethostname()), "urls": argv}
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
+            conn.settimeout(TIMEOUT)
+            conn.connect(SOCKET)
+            conn.sendall(json.dumps(request).encode() + b"\n")
+            conn.shutdown(socket.SHUT_WR)
+            reply = conn.makefile("r", encoding="utf-8").readline().strip()
+    except (FileNotFoundError, ConnectionRefusedError):
+        return give_up(argv, f"no host-open at {SOCKET}", NO_OPENER)
+    except OSError as exc:
+        return give_up(argv, f"host-open failed: {exc}", FAILED)
+    if reply != "ok":
+        return give_up(argv, f"host-open refused: {reply or 'no reply'}", FAILED)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
