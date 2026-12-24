@@ -564,7 +564,11 @@ install_gatehouse_env() {
     # from the mount, and is the key the removal was meant to retire.
     if [ -f "$file" ] && ! [ -L "$file" ] \
         && [ "$(head -n 1 "$file" 2> /dev/null)" != "$ENTRYPOINT_HEADER" ]; then
-      rm -f "$file" && log "removed a stale copy of a mounted gatehouse.env"
+      if rm -f "$file"; then
+        log "removed a stale copy of a mounted gatehouse.env"
+      else
+        log "cannot remove $file, a stale copy of a mounted gatehouse.env"
+      fi
     fi
     log "no gateway token or URL; gatehouse.env not written"
     return 0
