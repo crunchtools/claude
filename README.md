@@ -22,7 +22,7 @@ rather than waiting for CI to render them.
 | containers | `/home/podman/.local/share/containers` | The nested engine's storage. A **cache** — exclude it from backups. |
 | identity | `/etc/josui` (read-only) | `CLAUDE.md`, `settings.json`. Says what this agent is and what it is not. |
 | ssh hosts | `/etc/josui/ssh-hosts` (read-only) | The overlay name the gateway is asked for, per ssh alias: one `alias name` per line, `#` comments, as `gloval gloval.overlay.example`. `ssh-connect-proxy` reads it for gloval, exedore, dolza and breetai; the names are private, so the host provides them and the image has none. Missing, those aliases refuse to connect. |
-| tool keys | `/etc/josui/mcp-env` (read-only) | `*.env` for a gate that takes an API key. Installed to `~/.config/mcp-env` at 0600. A `gatehouse.env` placed here wins over the gateway route, and loses to the Gatehouse key file. |
+| tool keys | `/etc/josui/mcp-env` (read-only) | `*.env` for a gate that takes an API key. Installed to `~/.config/mcp-env` at 0600, except `gatehouse.env`, which is never copied: `~/.config/mcp-env/gatehouse.env` becomes a symlink to it, so removing or rotating it here takes effect at once. A `gatehouse.env` placed here wins over the gateway route, and loses to the Gatehouse key file. |
 | Gatehouse key | `/run/secrets/gatehouse-openrouter-key` (read-only file, mode 0400, owned by the seat user) | The host's own capped OpenRouter key. When present, Gatehouse calls `https://openrouter.ai/api/v1` directly instead of the gateway route. The host units of all three seat classes (dmax, vertex, max) add `Volume=<host key file>:/run/secrets/gatehouse-openrouter-key:ro`; removing it is the rollback. Mount it only once the repos the seat pushes pin crunchtools/sdlc 0.12.0 or later. |
 | skills | `/var/lib/josui/josui-skills` | A git checkout, kept on the default branch and fast-forwarded at start and every `JOSUI_SKILLS_SYNC_INTERVAL` seconds (600; `0` for start only), so a josui-skills merge goes live without a restart. A diverged checkout is never merged, only reported. An empty volume is cloned from `JOSUI_SKILLS_URL` (default `https://github.com/crunchtools/josui-skills`, through the gateway's git route). A read-only checkout (Dolza's shared one, in every seat but Josui Prime) is only relinked. Each pass over a checkout the seat can write records it in `.git/skills-sync.status` (on Dolza, Josui Prime's passes write the shared one), which [deploy/](deploy/) copies to pCloud for Nagios. |
 | audit | `/var/log/josui` | One JSON line per tool call, plus Remote Control's debug file. |
@@ -53,6 +53,21 @@ The token is written to Claude Code's state file, git's include file and
 `gatehouse.env`, all 0600, and removed from the environment before Claude Code
 starts. It is the only secret the entrypoint reads; the Matrix token is already
 a file (`JOSUI_MATRIX_TOKEN_FILE`) that claude-supervisor reads itself.
+
+Images before a2663 copied a mounted `gatehouse.env`, raw OpenRouter key and
+all, into the state volume, where it outlived its removal from the mount. The
+purge is one restart per seat on this image: each start replaces that copy
+with the link, or with the file it writes itself, and with neither a mount
+nor a gateway token it deletes a copy it did not write. Afterwards every seat
+should print a symlink, or a first line starting `# Written by
+claude-entrypoint`; anything else is a copy still to delete by hand:
+
+```bash
+podman exec <seat> sh -c 'f=~/.config/mcp-env/gatehouse.env; ls -l "$f"; [ -L "$f" ] || head -n 1 "$f"'
+```
+
+Backups and snapshots of a state volume taken before the restart still hold
+the copy; the key it held should be treated as exposed and rotated.
 
 ## Attaching
 
