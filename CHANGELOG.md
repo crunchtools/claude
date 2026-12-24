@@ -6,6 +6,16 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.31.0] - 2026-12-24
+
+### Added
+
+- An agent in a seat can now open a web page on the desktop the seat runs on (Dolza or breetai). `xdg-open`, and the same tool under the names `sensible-browser`, `x-www-browser`, `www-browser` and `$BROWSER`, hands http and https links to the host-open socket the seat's quadlet mounts at `/run/host-open`, and the host opens them in Chrome. The seat needs no browser, display or network route. With no socket it prints the links and exits 3. The host side is `tools/host-open` in crunchtools/josui.
+
+### Changed
+
+- Seats carry the Ashigaru CLI 7.8.20, up from 7.8.19, so they run the commands the Desk released.
+
 ## [1.30.9] - 2026-12-24
 
 ### Changed
