@@ -85,15 +85,19 @@ class GitTemplateTest(unittest.TestCase):
     def test_git_sets_the_hooks_path_only_for_a_crunchtools_remote(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             system = Path(tmp) / "gitconfig"
-            # The condition and the included file are the ones the image wires up.
-            wiring = re.search(
+            # The conditions and the included file are the ones the image wires up.
+            wiring = re.findall(
                 r"'includeIf\.(\S+)\.path' \\\s+/usr(/share/developer/\S+\.gitconfig)",
                 CONTAINERFILE.read_text(),
             )
-            if wiring is None:
+            if not wiring:
                 self.fail("the Containerfile does not wire the crunchtools hooks include")
-            condition, include = wiring[1], ROOT / "rootfs/usr" / wiring[2].lstrip("/")
-            system.write_text(f'[includeIf "{condition}"]\n\tpath = {include}\n')
+            system.write_text(
+                "".join(
+                    f'[includeIf "{condition}"]\n\tpath = {ROOT / "rootfs/usr" / path.lstrip("/")}\n'
+                    for condition, path in wiring
+                )
+            )
             env = {
                 "PATH": os.environ["PATH"],
                 "GIT_CONFIG_SYSTEM": str(system),
@@ -119,6 +123,15 @@ class GitTemplateTest(unittest.TestCase):
                 "/usr/share/developer/git-template/hooks",
             )
             self.assertEqual(hooks_path("https://github.com/someone/else"), "")
+            # A clone made through the Trentina gateway's git proxy (a2747), and
+            # only through a gateway the image names: any other host serving
+            # the same path gets no hooks.
+            self.assertEqual(
+                hooks_path("https://trentina.crunchtools.com/proxy/git/github/crunchtools/sdlc"),
+                "/usr/share/developer/git-template/hooks",
+            )
+            self.assertEqual(hooks_path("https://trentina.crunchtools.com/proxy/git/github/someone/else"), "")
+            self.assertEqual(hooks_path("http://192.0.2.1:8019/proxy/git/github/crunchtools/sdlc"), "")
 
 
 class OldNamesTest(unittest.TestCase):
