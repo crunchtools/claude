@@ -71,7 +71,7 @@ LABEL description="claude - the crunchtools build of Claude Code: a toolchain an
 # The same versions the production image runs. A new Claude Code or
 # claude-supervisor is tested on Josui Prime before it reaches a dev container:
 # bump both files together, by hand.
-ARG CLAUDE_CODE_VERSION=2.1.304
+ARG CLAUDE_CODE_VERSION=2.1.354
 # claude-supervisor (was claude-agent; the 1.x names still resolve through
 # 2.x) comes from its GitHub release, like ashigaru below, pinned by the
 # release's SHA256SUMS: one hash per RPM. A bump is the version, the three
@@ -97,10 +97,13 @@ USER 0
 # definitions and keys may live in an image). The crunchtools repo sets
 # repo_gpgcheck=1, so dnf needs the key in its own keyring too -- hence -y on
 # every dnf below, which answers the key prompt rather than hanging on it.
+# The latest channel, not stable: stable runs about a week behind and skips
+# releases, and CLAUDE_CODE_VERSION pins one exact release either way, so the
+# fleet's 7-day release-age rule is what decides the version, not the channel.
 RUN rpm --import https://downloads.claude.ai/keys/claude-code.asc && \
     rpm --import https://crunchtools.github.io/packages/crunchtools.asc && \
     printf '%s\n' '[claude-code]' 'name=Claude Code' \
-        'baseurl=https://downloads.claude.ai/claude-code/rpm/stable' \
+        'baseurl=https://downloads.claude.ai/claude-code/rpm/latest' \
         'enabled=1' 'gpgcheck=1' 'gpgkey=https://downloads.claude.ai/keys/claude-code.asc' \
         > /etc/yum.repos.d/claude-code.repo && \
     curl -fsSL -o /etc/yum.repos.d/crunchtools.repo \
