@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- A crunchtools repo cloned through the Trentina gateway's git proxy now gets the sdlc hooks too; such a clone used to push with no local checks at all.
+
 ## [1.31.1] - 2026-12-25
 
 ### Changed

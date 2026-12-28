@@ -231,6 +231,18 @@ RUN git config --system \
         /usr/share/developer/git-template/hooks/pre-push && \
     test -x /usr/share/developer/git-template/hooks/pre-push.sdlc
 
+# A seat that clones through the Trentina gateway's git proxy records the
+# proxy URL as its remote, which the GitHub condition above never matches: such
+# a clone pushed with no hooks at all, and CI was its first check (a2747). Each
+# gateway is named exactly -- Dolza's in-pod address, Exedore's public one -- so
+# no other host can borrow the trusted condition, and only for crunchtools repos.
+RUN git config --system \
+        'includeIf.hasconfig:remote.*.url:http://10.89.0.55:8019/proxy/git/github/crunchtools/**.path' \
+        /usr/share/developer/crunchtools-hooks.gitconfig && \
+    git config --system \
+        'includeIf.hasconfig:remote.*.url:https://trentina.crunchtools.com/proxy/git/github/crunchtools/**.path' \
+        /usr/share/developer/crunchtools-hooks.gitconfig
+
 # HOME is a volume: the Claude login, sessions, git identity and the agent's
 # clones live there and survive a restart. The nested engine's storage is a
 # volume of its own mounted over .local/share/containers -- it is a cache, and
