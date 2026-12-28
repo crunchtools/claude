@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.31.2] - 2026-12-28
+
+### Changed
+
+- Seats run Claude Code 2.1.354, up from 2.1.304, so the model picker offers Opus 5.6 and Sonnet 5.6 instead of showing them disabled.
+
 ### Fixed
 
 - A crunchtools repo cloned through the Trentina gateway's git proxy now gets the sdlc hooks too; such a clone used to push with no local checks at all.
