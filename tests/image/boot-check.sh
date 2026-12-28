@@ -6,6 +6,7 @@
 set -euxo pipefail
 
 claude --version
+test "$(claude --version)" = "2.1.354 (Claude Code)"
 claude-supervisor --version
 test "$(claude-supervisor --version)" = "claude-supervisor 2.2.1"
 # The seat self-wrap runs `claude-supervisor clear`, which 2.2.0 added (a2318). With no session
