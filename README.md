@@ -149,7 +149,8 @@ CI round trip. Measured on a trentina clone, 2026-11-06: **293s in a seat
 against 416s on the laptop** for the same tier, the same night.
 
 `sdlc` is on `PATH`. In a converted repo, one carrying `.sdlc/bin/sdlc`, it
-runs that file, as the repo's hooks and CI do. Otherwise it reads the `rev:`
+runs that file, as the repo's hooks and CI do. In a clone of crunchtools/sdlc
+it runs that repo's own `bin/sdlc`. Otherwise it reads the `rev:`
 the repo pins for python-sdlc in
 `.pre-commit-config.yaml`, clones that exact tag once into
 `~/.cache/crunchtools-sdlc`, and execs its launcher — so a gate run by hand and

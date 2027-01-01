@@ -2,8 +2,9 @@
 # Run the python-sdlc this repository uses, from an interactive shell.
 #
 # A converted repo (.sdlc/bin/sdlc) is run through that file, exactly as its
-# hooks and CI run it. The rest of this script is for a repo that still pins
-# python-sdlc with a `rev:` in .pre-commit-config.yaml.
+# hooks and CI run it. So is crunchtools/sdlc itself, through its bin/sdlc. The
+# rest of this script is for a repo that still pins python-sdlc with a `rev:`
+# in .pre-commit-config.yaml.
 #
 # The pre-push hook finds `sdlc` because pre-commit manages its own cache; a
 # person typing in a seat's terminal does not, and `sdlc push` is the whole
@@ -33,6 +34,13 @@ root=$(git rev-parse --show-toplevel 2>/dev/null) ||
 # from the image. Run it too, or this gate and theirs are different tools.
 if [ -x "$root/.sdlc/bin/sdlc" ]; then
   exec "$root/.sdlc/bin/sdlc" "$@"
+fi
+
+# crunchtools/sdlc is the tool, so it carries neither the bootstrap nor a rev:
+# its own hooks run bin/sdlc. sdlc_jobs/ beside it tells that repo from one
+# that merely has a script of the same name.
+if [ -x "$root/bin/sdlc" ] && [ -d "$root/sdlc_jobs" ]; then
+  exec "$root/bin/sdlc" "$@"
 fi
 
 config="$root/.pre-commit-config.yaml"

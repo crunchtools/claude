@@ -135,6 +135,28 @@ class WrapperTest(unittest.TestCase):
         self.assertIn("repo launcher got: push --flag", result.stdout)
         self.assertFalse((self.root / "cache").exists())
 
+    def write_own_launcher(self) -> None:
+        (self.repo / ".pre-commit-config.yaml").write_text("repos:\n  - repo: local\n")
+        launcher = self.repo / "bin/sdlc"
+        launcher.parent.mkdir()
+        launcher.write_text('#!/bin/sh\necho "own launcher got: $*"\n')
+        launcher.chmod(0o755)
+
+    def test_the_sdlc_repo_runs_its_own_bin_sdlc(self) -> None:
+        # crunchtools/sdlc has no bootstrap and no `rev:`; its hooks run bin/sdlc.
+        self.write_own_launcher()
+        (self.repo / "sdlc_jobs").mkdir()
+        result = self.run_wrapper("push", "--flag", cwd=self.repo / "sdlc_jobs")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("own launcher got: push --flag", result.stdout)
+        self.assertFalse((self.root / "cache").exists())
+
+    def test_a_bin_sdlc_in_another_repo_is_not_run(self) -> None:
+        self.write_own_launcher()
+        result = self.run_wrapper("push")
+        self.assertEqual(result.returncode, 2, result.stdout)
+        self.assertIn("no python-sdlc rev", result.stderr)
+
     def test_an_unreachable_rev_is_a_could_not_run(self) -> None:
         self.write_config(rev="v0.0.0-nope")
         result = self.run_wrapper("push")
