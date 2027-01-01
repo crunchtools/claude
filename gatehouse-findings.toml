@@ -61,3 +61,11 @@ file = "rootfs/usr/libexec/claude-seat/ashigaru-pane"
 evidence = "elif [ -z \"${ASHIGARU_API_KEY:-}\" ]; then\n  exit 0\nfi"
 status = "not-a-bug"
 reason = "Same configuration rule as ashigaru-hook, which the ashigaru CLI itself honours: a mounted ASHIGARU_API_KEY_FILE is what seats use, and ASHIGARU_API_KEY is only the fallback the CLI also reads. The wrapper adds no new secret to the environment."
+
+[[findings]]
+agent = "security"
+category = "security"
+file = "rootfs/usr/local/bin/sdlc"
+evidence = "if [ -x \"$root/bin/sdlc\" ] && [ -d \"$root/sdlc_jobs\" ]; then\n  exec \"$root/bin/sdlc\" \"$@\"\nfi"
+status = "not-a-bug"
+reason = "It grants a checkout nothing new: the branch just above already runs any checkout's own .sdlc/bin/sdlc, which is how every converted repo works, and sdlc exists to run the checkout's own hooks and tests. The sdlc_jobs test picks the right launcher; it is not a trust check."
